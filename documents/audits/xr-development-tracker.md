@@ -2,9 +2,11 @@
 
 Started 2026-10-23. Checkpoint 2026-11-08 (Europe/Budapest). Integration owner: the agent in this chat.
 
-**Next task (2026-11-14).** T21b caption placement and preview follows the
-accepted WH-08 handoff. Mobile software 10-bit integration, 4K qualification
-for that encoder and more MP4 Turbo research stay separate.
+**Current handoff (2026-11-14).** T21b adds track-scoped caption placement and
+preview in the MVP. After manual acceptance, T21c connects caption burn-in
+to the export compositor and verifies parity. Mobile 4K qualification,
+mobile software 10-bit integration and more MP4 Turbo research stay separate.
+[T21b usage and validation](../features/export-lifecycle.md#t21b--mvp-caption-editor-and-preview).
 
 ### WH-06e bounded software VP9 tuning complete
 

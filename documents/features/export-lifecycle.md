@@ -1427,7 +1427,7 @@ edit. The optional track duration bounds cue endpoints. Valid plans are
 immutable and resolve cues identically after seek or arbitrary-frame lookup.
 No lyric recognition or automatic timing is performed.
 
-The next caption slice adds a track-scoped timeline and preview, with a
+The caption editor design uses a track-scoped timeline and preview, with a
 bottom-center default, per-cue placement overrides and normalized
 coordinates relative to the output frame. Use the [WebVTT cue-box model](https://www.w3.org/TR/webvtt1/#cues)
 for position, width and alignment. Use the [EBU R95 16:9 graphics safe area](https://tech.ebu.ch/publications/r095/)
@@ -1449,7 +1449,7 @@ Warn when the fully visible hold is too short. Preview and export must
 evaluate opacity from song time, including after a seek. Selection boxes,
 safe-area guides and fade handles are editor controls and never burn in.
 
-T21b includes a font picker with live samples, a saved per-track default
+The T21b design includes a font picker with live samples, a saved per-track default
 and an optional cue-level override. The initial Google Fonts shortlist is
 Inter (readable neutral), Barlow Semi Condensed (compact), Exo 2 (electronic),
 Chakra Petch (angular display) and IBM Plex Mono (HUD/monospace). The
@@ -1459,7 +1459,58 @@ verify the actual WOFF2 glyphs and styles, including Hungarian double acute,
 then self-host the pinned files with license notices. Load only the needed
 families and faces; preview, layout and export must use the same font metrics
 and must surface missing fonts before recording. Keep the chooser and preview
-in the next editor slice; no font assets are loaded by T21a.
+in the editor.
+
+### T21b — MVP caption editor and preview
+
+Load a track and open **Captions** below the transport. **Import Markdown**
+applies a file after validation. Text pasted or edited in the field takes
+effect with **Apply Markdown**. Line-numbered errors leave the last valid
+plan visible. Applying empty Markdown clears it. Click a timeline marker or
+**Jump to cue** to pause and seek to its readable position. Drag the outlined
+box on the paused preview, or use horizontal, vertical, width and alignment
+controls. The box starts at the bottom center. A cue that overflows the safe
+area shows a warning and keeps its authored font size.
+
+**Preview frame** frames the caption workspace in 16:9, 9:16 or 1:1 inside
+the existing video stage. It controls the overlay only. The safe insets
+are 5% in 16:9, 10% horizontal/12% vertical in 9:16 and 8% in 1:1. Guides
+and selection outlines appear while editing paused. Playback follows the
+audio clock. The title style offers hard cuts or 120, 160 and 200 ms fades
+inside the cue, with the fade shown in the timeline. Reading-time advice
+does not alter cue timestamps.
+
+The caption editor keeps its own bounded undo/redo stack for applied
+changes. Accepted Markdown and appearance settings save automatically in
+browser storage under the loaded file's SHA-256. A rename keeps the same
+captions. Selecting a different file opens that file's caption workspace.
+Cue overrides are keyed by the start and end times. Retiming replaces that
+cue's placement and font with defaults. Draft text takes effect on Apply.
+
+Inter, Barlow Semi Condensed, Exo 2, Chakra Petch and IBM Plex Mono have
+self-hosted medium, bold and italic faces. The Latin subset contains
+Hungarian double acute and the build script checks it on all 15 WOFF2 files.
+The IBM-derived subset carries the internal family name Caption Lab Mono
+under its reserved-font-name license. The picker identifies the source
+family. Font faces load on demand by used family/face. The manifest pins
+the Google Fonts commit and file hashes. [Font provenance](../../public/fonts/captions/manifest.json).
+
+T21c will connect the pure layout and song-time evaluation to export
+composition above the visuals. In T21b the live caption canvas is an MVP
+preview. Existing export continues through its canvas without captions.
+
+The browser smoke loads local synthetic audio through the ordinary MVP
+file picker. It covers import, invalid edits, fonts, seeking, playback,
+placement, undo/redo, track reload and a phone-sized Chrome viewport.
+`node research/export/mvp-caption-smoke.mjs TRACK.wav logs/t21b/NEW_RUN`
+uses the local build after `npm run build`. Passing the release ID as
+a third argument runs the same flow on Pages.
+
+The pinned font source can be rebuilt with FontTools 4.68.0 and Brotli 1.2.1
+using `python scripts/build-caption-fonts.py UPSTREAM_OFL public/fonts/captions`.
+Download the upstream paths from the manifest revision into the corresponding
+family folders first. The command regenerates the WOFF2 files, OFL notices
+and hashes. [Validation commands and evidence](../tests/t21b-caption-editor.json).
 
 ## Optional accelerated export research (2026-11-04)
 
