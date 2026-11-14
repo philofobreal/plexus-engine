@@ -488,6 +488,7 @@ export class MvpVisualController {
     }
 
     getDuration(): number { return State.duration; }
+    getTrackContentHash(): string | null { return this.currentFileHash; }
     getAudioBuffer(): AudioBuffer | null { return this.engine.getAudioBuffer(); }
     isScrubbing(): boolean { return this.scrubPreviewTime !== null; }
 
