@@ -1,5 +1,29 @@
 ﻿# Testing And Validation
 
+WH-07a retains all previous cases and source identities. Compare identical
+codec/precision/bitrate/GOP with at least three alternating full-job pairs and
+independent decoded-pixel identity. Keep rejected MP4 timings distinct; the
+15% promotion gate is per claimed target, not an average across formats.
+Test unchanged two-frame/two-PCM-buffer bounds, prompt queue feedback, explicit
+MP4 fallback, yielding, cancellation, stale task messages/observers, port closure,
+retry, persisted controls and owned scalar timing records. Separate uninstrumented
+performance trials from raw-image/frame-ID QA. See
+[WH-07a evidence](../audits/wormhole-wh07-turbo.md).
+
+
+## WH-06c1 diagnostic retention
+
+Keep all WH-06b source/host/encoded gates and cumulative Node cases. Exercise
+separate encoder/decoder refusals before allocation, named query/probe errors,
+strict 10-bit rejection without downgrade, resource closure, observer isolation,
+malformed/stale worker messages, bounded/owned journal data, saved 30/60 fps and
+copied current versus last-attempt settings. Additive fixture adaptations retain
+predecessor Git/SHA identities and all original behavioral assertions. Real
+browser checks cover DOM/storage/copy and worker diagnostics in both containers;
+synthetic unsupported configurations are labeled, never physical-device claims.
+See [WH-06c1 evidence](../audits/wormhole-wh06c1-export-diagnostics.md).
+
+
 This document extends `../../AGENTS.md`. If there is a conflict, `AGENTS.md` is authoritative.
 
 ## Cumulative regression and research retention
@@ -11,6 +35,20 @@ Protected predecessor sources and results are immutable historical evidence. A l
 Reusable Python/JavaScript programs, generators, diagnostics, evaluators and reproduction tools belong in versioned research source, with purpose, input/output contract, invocation and provenance. Keep generated audio, models, environments, large logs and temporary checkouts outside source control; retain compact result summaries and artifact hashes/locations. Inert historical script snapshots are evidence, not automatically runnable current tools. No helper may overwrite protected fixtures/results as an incidental step of testing.
 
 See [analyzer development method](../../research/analyzer-lab/docs/ANALYZER-DEVELOPMENT-METHOD.md) for musical task definitions and experiment/promotion gates. Retention does not establish musical independence, library truth or physical XR precision.
+
+## WH-06b integrated export retention
+
+Retain the WH-06a 21 source gates, WH-05 37 host checks and fixed WH-01 image
+policy. Add the exact port/renderer/backend lifecycle suites without deleting
+legacy Compatible or isolated-research cases. A frame-completion test must cover
+native-only frames, both crossfade directions, captured PostFX, one pool step,
+redraw/presentation failure, startup fallback, unsupported FPS, Stop, Cancel,
+late images, quiescent target teardown and retry. Encoded acceptance must check
+actual source-frame IDs and independent decoded IDs, not packet PTS alone.
+Preserve negative inter-frame VP9/duration experiments and their source/bundle
+identities; the promoted 10-bit MP4 profile must retain its bit depth. Do not
+interpret instrumented QA job times as product speed measurements.
+See [WH-06b validation and limits](../audits/wormhole-wh06b-export-integration.md).
 
 ## Validation Matrix
 
@@ -98,6 +136,16 @@ Visual identity transition changes:
 - Shared simulation gating must prove that one participant advances shared particle/shockwave pools exactly once. Incoming normally owns advancement; when it does not use the shared pool, eligible outgoing owns it and the other participant receives `advanceSharedSimulation: false`.
 - Wormhole determinism coverage must include immutable depth-phase uniformity under a moving horizon, authored coherence determinism, repeated seeks without accumulated density damage, identical tunnel and curved-galaxy geometry after different histories, and automation-transition re-arming after backward seek.
 
+- Worker/native preview transitions must pair the exact admitted native image with
+  the owned worker frame, not the newest main image. Verify both directions,
+  captured-time alpha and PostFX, no post reapplication while waiting, exactly one
+  native simulation advance per host draw, failure before/after capture, paused
+  changes under backpressure, rapid generation replacement, seek, density resize,
+  video/alpha and synchronous export bypass. Real p5/Chrome tests must complement
+  mocks and assert persistent target reuse plus RGBA parity with the established
+  synchronous compositor. Surface resize may invalidate pixels; a stable surface
+  waiting for the worker must retain the complete previous composite.
+
 Renderer post FX changes (ADR-007):
 
 - Run `node --test tests/postfx-fragmentation.test.mjs` plus `tests/visual-mode-transition.test.mjs`
@@ -154,7 +202,51 @@ Automation publication changes (ADR-005 cue-evidenced gate):
 - Run `node --test tests/automation-cue-alignment.test.mjs tests/dramaturgy.test.mjs tests/automation.test.mjs tests/visual-os.test.mjs`.
 - The gate affects dashboard, MVP and XR plans. Pin omissions explicitly; do not add cues, novelty peaks or boundary candidates to a fixture only to keep an expected point.
 
-Documentation and governance changes:
+## Export refactor and acceleration
+
+Before a new export behavior is implemented, identify its owning boundary and
+map its risks to assertions. Add focused tests for new behavior; do not substitute
+implementation-shaped mocks or line coverage for independent expected outcomes.
+Purely textual/cosmetic changes may use appropriate document/render checks rather
+than adding low-value unit tests. Keep earlier cumulative regression and immutable
+reference fixtures alongside new cases.
+
+- Pure fixtures: configuration bounds, frame/sample rounding, prefix boundaries,
+  immutable snapshot/PCM ownership, seed/frame identity and no input mutation.
+- Lifecycle integration: preparation/render/admission/drain/finalize Stop/Cancel,
+  duplicate commands, Cancel precedence, stale job/generation results, rejection
+  and retry, capability/worker/asset failures and idempotent cleanup. Cover failed
+  preparation and late resources, not just the happy path.
+- Host integration: editing, seek/playback/new-load ownership where enabled,
+  persistence/Copy for new choices and old API/payload compatibility. A new private
+  renderer must prove it cannot change the preview's state or clock.
+- Actual browser output: decode full and saved prefix videos with audio, check
+  contiguous timestamps, A/V end alignment, nonblank image/quality and a single
+  result/download; verify cancellation leaves no active job/resource lease. Include
+  multi-minute/large-output and unsupported-capability cases at their acceptance
+  gate. Node or mocked encoders cannot establish these results.
+- Acceleration: independent TS/native reference, predeclared numeric/image/quality
+  tolerances, original and candidate identities, cold/warm/copy/whole-job timing,
+  bounded peak memory and command-to-ack latency. Exercise missing/failed WASM and
+  fallback where introduced. Report speed outside deterministic CI assertions.
+
+Record planned, automated-passed, browser-passed, manual-pending and blocked gates
+separately. An unexecuted fixture or HTTP-only smoke is not a passed codec/GPU test;
+a build or deployment does not close that gap. The T19a browser gate remains open
+until a real run is recorded. See [export lifecycle and scheduled work](../features/export-lifecycle.md).
+
+WH-06a exact-source gates additionally bind negotiated job/fps/full dimensions,
+both clocks, density/compact flags, captured companions, one request OR image lease,
+repeat without a second identity step, backward refusal, stale/malformed images,
+startup/deadline/transfer failure, abort/dispose and fresh-job retry. Run the
+existing host smoke plus its opt-in exact 720p/4K aspect/FPS/alpha/spectrum/dense
+matrix against the unchanged WH-01 raw-pixel/temporal gates. Preserve failed
+precision/composition probes. Verify no CPU field raster on the fast path, complete
+startup fallback, and terminal mid-job GPU loss rather than a silently re-anchored
+video. Source images, even full-size PNGs, do not close the integrated codec/audio/
+Stop/Cancel/OPFS or physical-device gates assigned to WH-06b/08.
+
+## Documentation and governance changes
 
 - Verify every referenced governance file exists.
 - Verify `AGENTS.md` remains the only canonical root policy and `CLAUDE.md` remains a thin inheritance shim.

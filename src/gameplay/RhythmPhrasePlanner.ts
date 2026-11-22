@@ -1,7 +1,9 @@
-import type { BeatEvent, PerformanceAutomationPoint } from '../types';
+import type { BeatEvent, PerformanceAutomationPoint, TrackSection } from '../types';
 import type { RhythmTexture } from './RhythmTypes';
 import { GESTURE_ENTRY_TEXTURE, rhythmTexture } from './RhythmChoreography';
 import { DEFAULT_RHYTHM_GENERATION_SETTINGS, difficultyProfile, motorProfile, type RhythmGenerationSettings } from './RhythmGenerationProfile';
+import { planRhythmAttention, type RhythmAttentionPlan } from './RhythmLocalAttention';
+import { DEFAULT_RHYTHM_GAME_CONFIG } from './RhythmGameConfig';
 
 export interface RhythmPhrase {
     index: number;
@@ -14,7 +16,30 @@ export interface RhythmPhrase {
     /** Every accent the hand pattern may realize as a two-hand pair, ascending. */
     pairTimes: number[];
     beatSec: number;
+    /** Only the opt-in profile attaches context; the historical phrase shape stays unchanged. */
+    character?: RhythmPhraseCharacter;
 }
+export interface RhythmPhraseCharacter {
+    kind: 'calm' | 'build' | 'drive' | 'peak';
+    energy: number;
+    densityScale: number;
+}
+type CharacterSection = Pick<TrackSection, 'start' | 'end' | 'label'>;
+const SECTION_LABELS = ['intro', 'verse', 'build', 'drop', 'break', 'peak', 'outro'];
+
+/** Reject incomplete/ambiguous context as a whole; never guess across gaps or overlaps. */
+export function rhythmCharacterSections(sections: readonly CharacterSection[] | undefined, duration: number): readonly CharacterSection[] {
+    if (!sections?.length) return [];
+    const sorted = sections.slice().sort((a, b) => a.start - b.start);
+    if (sorted[0].start !== 0 || Math.abs(sorted.at(-1)!.end - duration) > 0.05) return [];
+    for (let i = 0; i < sorted.length; i++) {
+        const s = sorted[i];
+        if (![s.start, s.end].every(Number.isFinite) || s.start < 0 || s.end <= s.start || s.end > duration + 0.05
+            || !SECTION_LABELS.includes(s.label) || i > 0 && Math.abs(s.start - sorted[i - 1].end) > 1e-6) return [];
+    }
+    return sorted;
+}
+
 const VOCABULARY: Record<RhythmTexture, readonly RhythmTexture[]> = {
     breath: ['breath', 'pulse', 'echo', 'weave'], pulse: ['pulse', 'weave', 'drive', 'echo'],
     drive: ['drive', 'weave', 'echo', 'pulse'], weave: ['weave', 'drive', 'pulse', 'echo'],
@@ -28,15 +53,45 @@ const VOCABULARY: Record<RhythmTexture, readonly RhythmTexture[]> = {
  */
 export function planRhythmPhrases(events: readonly BeatEvent[], points: readonly PerformanceAutomationPoint[],
     duration: number, beats: readonly number[], confidence: number,
-    settings: RhythmGenerationSettings = DEFAULT_RHYTHM_GENERATION_SETTINGS): RhythmPhrase[] {
+    settings: RhythmGenerationSettings = DEFAULT_RHYTHM_GENERATION_SETTINGS,
+    sections?: readonly CharacterSection[], attention?: RhythmAttentionPlan): RhythmPhrase[] {
     const profile = motorProfile(settings);
+    const context = settings.chartProfile === 'musical-v1' ? rhythmCharacterSections(sections, duration) : [];
     const intervals = (confidence >= 0.5 ? beats.slice(1).map((t, i) => t - beats[i])
         : events.slice(1).map((e, i) => e.time - events[i].time)).filter(t => t >= 0.2 && t <= 1.5).sort((a, b) => a - b);
     const beatSec = Math.max(0.25, Math.min(1, intervals[Math.floor(intervals.length / 2)] ?? 0.5));
+    const local = context.length ? attention ?? planRhythmAttention(events.map((event, index) => ({ event, index })),
+        events, duration, beatSec, confidence >= .5 ? beats.filter((_, i) => i % 4 === 0) : [], confidence >= .5,
+        settings, Math.max(.01, DEFAULT_RHYTHM_GAME_CONFIG.minGlobalNoteSpacingSec * difficultyProfile(settings.difficulty).globalSpacingScale
+            * Math.max(1, profile.densityScale)), difficultyProfile(settings.difficulty).globalSpacingScale) : undefined;
+    if (local) {
+        const phrases: RhythmPhrase[] = [];
+        let previousBand: string | undefined;
+        for (const window of local.windows) {
+            const previous = phrases.at(-1);
+            if (previous && previous.end >= window.start - 1e-7 && previous.texture === window.texture
+                && previousBand === window.primaryBand && previous.character?.kind === window.kind
+                && Math.abs(previous.character.energy - window.energy) <= .2 && window.end - previous.start <= profile.phraseMaxSec) {
+                const weight = (previous.end - previous.start) / (window.end - previous.start);
+                previous.character.energy = previous.character.energy * weight + window.energy * (1 - weight);
+                previous.end = window.end; previous.pairTimes.push(...window.accents);
+                previous.pairTime = previous.pairTimes[0];
+            } else {
+                const first = events.find(e => e.time >= window.start && e.time < window.end)?.time ?? window.start;
+                phrases.push({ index: phrases.length, start: window.start, end: window.end,
+                    point: points.findLast(p => p.time <= first), texture: window.texture,
+                    pairTime: window.accents[0], pairTimes: window.accents.slice(), beatSec,
+                    character: { kind: window.kind, energy: window.energy, densityScale: 1 } });
+            }
+            previousBand = window.primaryBand;
+        }
+        return phrases;
+    }
     // Variation owns phrase pacing: expressive phrases develop twice as often.
     const span = Math.max(profile.phraseMinSec, Math.min(profile.phraseMaxSec, beatSec * profile.phraseBeats));
     const phrases: RhythmPhrase[] = [];
-    let cursor = 0, pointIndex = -1, previous: RhythmTexture | undefined, pointPhrases = 0;
+    let cursor = 0, pointIndex = -1;
+    let previous: RhythmTexture | undefined, pointPhrases = 0;
     while (cursor < events.length) {
         const start = events[cursor].time;
         while (pointIndex + 1 < points.length && points[pointIndex + 1].time <= start) pointIndex++;

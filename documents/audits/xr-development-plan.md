@@ -1,5 +1,10 @@
 # Plexus XR execution and measurement plan (T01)
 
+The [2026-11-07 cross-host rendering epic](cross-host-wormhole-rendering-epic.md)
+records the current Wormhole playback/export priority and staged implementation.
+The [2026-11-04 execution schedule](xr-development-tracker.md#remaining-work-in-execution-order-2026-11-04)
+retains the earlier schedule and acceptance history; the tracker identifies superseding priorities.
+
 Date: 2026-10-23 (Europe/Budapest). Integration/contract owner: the agent in this chat.
 Status: T01 staged plan accepted by the user; individual proposals remain gated by their owning tasks.
 Baseline: `effd6db7d268fd318dbcd4dbb1bec18e268a5441`; branch `codex/xr-development-baseline`.
@@ -36,10 +41,10 @@ and its existing legacy fallback remain unchanged.
 
 | ID | Open decision | Working assumption / trigger |
 | --- | --- | --- |
-| D01 | Meaning of tsrs | Rust DSP + wasm-bindgen is only a planning hypothesis; ts-rs only for Rust DTO declarations. Ask at T17; no toolchain/dependency choice now |
+| D01 | Meaning of tsrs | Resolved by user at T17: WASM acceleration is the goal; ts-rs only if justified. Scalar WAT/WABT research ABI needs no Rust DTO generation or root dependency change |
 | D02 | DotRoll domain/package/runtime | Unknown; no server deployment assumptions. Ask before T23 environment selection, then verify actual platform at T24 |
 | D03 | Which business/IP computations move server-side | Auth/authorization/secrets server-side; client hot paths remain local. Ask before server service implementation; scaffold is not completed IP protection |
-| D04 | New export container/codecs | MP4/H.264/AAC proposed beside existing WebM; confirm at T20 before backend/license work |
+| D04 | New export container/codecs | FFmpeg prioritized for MVP. MP4/H.264/AAC is the first qualification candidate alongside WebM. Confirm target playback/editor destinations and the chosen build before distribution. |
 | D05 | Meaning of highlighted note | Initial accent/phrase/section role, same judge/base score; ask at T08 if reference implies a different mechanic. Any bonus requires separate scoring policy |
 | D06 | Complete native 3D representation | T06 inventory covers every family; grains/trails spike alone stays partial. Do not promote until element representation and stereo/perf evidence are accepted |
 | D07 | Freedom while exporting | MVP editing/playback can continue against an immutable job snapshot. Host navigation/tab close need guard; persistence requires a separate server job |
@@ -130,7 +135,7 @@ All cross-boundary handoffs have this chat's single integration owner.
 | T17 | No WASM backend -> one/two bottleneck kernels measured | Interop/copy/cold cost exceeds gain; TS numerical reference and full-pipeline cold/warm/Quest benchmark; reject prototype if gate fails |
 | T18 | Only promoted T17 kernels -> optional production backend | Detach/OOM/worker race; adapter failures/cancellation/cache parity, TS+WASM same corpus, lazy asset/MIME smoke; TS fallback |
 | T19 | Global export redraw -> snapshot/private runtime/job/UI | PCM duplication, UI stalls/stale IDs/leaks; phase control matrix, full/prefix/cancel files, editing/new-load parity; legacy path at next start |
-| T20 | WebM codecs -> confirmed new container/backend | Double lossy transcode/RAM/license; capability/remux evaluation, 720p/1080p/4K sync/memory/prefix tests; WebM |
+| T20 | FFmpeg transition for MVP export | Native reference, browser prototype, MVP integration, desktop/mobile qualification. Compare single encode plus FFmpeg muxing with direct FFmpeg encoding. Preserve WebM. See the [current schedule](../features/export-lifecycle.md#ffmpeg-transition-priority-t20a). |
 | T21 | No timed captions -> validated immutable subset/layout | Unsafe HTML/font/parity; parser/time-boundary/unicode/overlap/length tests, aspects, seek+real export, snapshot/undo; empty captions |
 | T22 | Root dashboard MPA -> launcher and /studio/ entry | Heavy startup/404/base/storage drift; dev+production direct URLs/reload/assets, host startup and MVP history; prior entry/base mapping |
 | T23 | No auth/server -> verified session/gate/business authority | Client bypass/cache/session fixation/CSRF; direct route/asset/API/logout/expiry integration, public host regression; fail-closed verified gate |
@@ -198,3 +203,258 @@ whitespace and CLAUDE inheritance. Result retained at `logs/t01/document-checks.
 `git diff --check` passed. `git diff --exit-code -- src tests public package.json
 package-lock.json bun.lock vite.config.ts AGENTS.md documents/governance` passed with no diff.
 No build, regression, browser or physical-device result is claimed for this documentation task.
+
+
+## Priority clarification - 2026-10-26
+
+The user accepted the analysis-quality audit and requested that existing measurements automatically
+correct structural interpretation; they explicitly declined supplying reference timecodes. T13a
+therefore begins with a measured, versioned structural view, using supported RMS/rhythm/spectral
+context and preserving original event/grid/boundary times. It must not claim human-annotated
+precision or independent instrument recognition. Next: T13 cue roles and target-arrival semantics,
+then the T12 local-attention continuation (a break label must not universally dictate low player
+activity). Additional HUD/visual features follow these foundations. No wholesale T11 research
+reopening or unsupported detector promotion; retained studies/goldens remain evidence. Every
+subtask ends with cumulative validation, docs/Graphify, commit/push, guarded deploy and manual pause.
+
+
+### Continuation clarification - T13b (2026-10-26)
+
+After accepted T13a, ordinary production cue placement now uses explicit originating purposes
+and causal scene windows. A visual envelope attack is not a percussion detector: inner palette/
+behaviour handoffs request accepted structural changes; genuine impact factories request attacks,
+while unsupported decay requests may be omitted. The first overly strict envelope->attack mapping
+was rejected by the three-recording check, not promoted merely because unit tests passed.
+
+Next T13c owns point-time versus target-arrival semantics, exponential interpolation, safety-floor
+re-expansion and semantic anticipation. Existing cue consistency/coverage measurements do not
+satisfy the annotated p95 musical-arrival promotion gate. Then continue T12 local musical attention
+and its fixed-calm-policy correction. No manual timecodes are required as a prerequisite.
+
+### Continuation clarification - T13c (2026-10-26)
+
+The bounded delivery fixes finite preset-base interpolation and removes legacy duration-floor
+re-expansion for generated typed points. Point.time is still start, not arrival. Cached canonical
+partial-preset targets, host semantic/gain ordering and signed magnitude share the same absolute
+clock in dashboard/MVP/XR; legacy untyped/manual smoothing stays compatible. Asset publication
+prewarms anchors, while a policy change can still rebuild them once on demand. No frame DSP.
+
+Do not mark the entire T13 target-arrival gate complete: musical cue-at-arrival/pre-roll, semantic
+anticipation and in-flight geometry are not delivered here. After the usual deploy/manual pause,
+address those remaining timing contracts, then T12 local attention; do not require manual timecodes
+or reopen unsupported T11 source recognition. Detailed evidence is in the current tracker checkpoint.
+
+### Continuation clarification - T13d (2026-10-26)
+
+Eligible unlocked generated presets now pre-roll to the unchanged canonical cue; both the point
+and predecessor must be automatic typed points. Protected/manual/legacy predecessors and late
+initial states retain start-duration scheduling. Scaling uses the corresponding preceding or
+following gap in every host; the shared timeline draws the same derived window/finite curve.
+Actual point edits become manual, while selection/no-op does not change timing. Existing evidence,
+event/note times and analysis stay unchanged. This is preset-base arrival, not semantic pre-roll
+or replacement of in-flight particles. After the normal validation/deploy/manual pause, address
+those remaining timing contracts before claiming the whole T13 gate; then continue T12 attention.
+
+### Continuation clarification - T13e (2026-10-26)
+
+The existing scored ADR-003 semantic pre-roll is now sampled continuously between eligible
+knots, then rendered once over the independently morphed preset base. No producer/event/note
+clock changes or new source recognition. Imported ADR-004 window rules remain unchanged.
+Already emitted geometry keeps its intentional lifespan; no perceptual p95/annotated musical
+precision claim is made. Current phase timing foundations are bounded here. After the usual
+validation, deploy and manual acceptance, continue T12 local musical attention using supported
+local rhythmic/energy/spectral evidence. Do not turn remaining research limits into an endless
+T13 prerequisite. See the current tracker checkpoint for tested contracts and open limits.
+
+### User budget and continuation - T12c/1 (2026-10-27)
+
+Local Musical attention is delivered in bounded subtasks. T12c/1 integrates original-event local
+ranking and the first No Good comparison, without promoting structural/model accuracy. T12c/2
+broadens the three-recording transfer checks and calibration after manual feedback. The user
+requires an explicit stop and question before the next subtask because account budget is low.
+Full-song external structural models are a separate later task by explicit user choice.
+
+### Transfer decision - T12c/2 (2026-10-27)
+
+Three full recordings now compare the T12c/1 local policy against the historical section-led
+policy with equal common-stratum cardinality weights, source-index pair deduplication, both
+4-second offsets, explicit missing coverage and immutable source parity. No Good and Scienide
+retain more of the selector's own normalized features; GoA is mixed. This is not independent
+musical validation and does not justify tuning runtime weights. The existing runtime is retained.
+The local T12c phase stops here for feedback; do not manufacture another calibration subtask.
+Next, only after explicit user continuation, prepare the separately requested complete-song
+structural-model comparison with concrete environment/download/license costs and limitations.
+No external model installation/inference or functional-boundary accuracy is delivered in T12c/2.
+See the current tracker checkpoint for measurements and final validation receipts.
+
+### External full-song study completed - T13f (2026-10-28)
+
+The user authorized all subtasks of the separate study. Actual All-In-One eight-fold ensemble
+and SongFormer predictions now cover all three complete recordings with exact PCM identity.
+The study separates beat period, meter phase, raw versus function-changing boundaries and actual
+planned/published scene cues. It is no annotated accuracy promotion and supplies no safe universal
+threshold/label replacement. Existing T12c behavior is preserved; research bridge execution is fixed.
+[Full protocol/results](../../research/analyzer-lab/docs/FULL-SONG-STRUCTURE-STUDY.md).
+
+After this task's deploy/manual handoff, the next bounded PRODUCT implementation should address
+meter/structure uncertainty and the one-sided scene-entry evidence window, with original measured
+multifeature/recurrence support and intact manual ownership. Then continue the separate note-source
+selection problem using qualified existing capabilities. Do not import oracle labels/weights, fit
+per-track timecodes, repeat an open-ended model study, or treat timing as solved before T14.
+The user waived only intermediate pauses inside this study; the final task boundary remains.
+
+### Original scene-entry correction delivered - T13g (2026-10-28)
+
+T13f was accepted. Estimated scene starts now admit bounded earlier/later accepted structural
+evidence only when stronger sustained multifeature contrast supports it. The original proposals,
+protected points, neighbouring ownership, event/meter clocks and runtime arrival semantics remain
+explicit. All three full-song analyses and prior plans were reproduced before exact-analysis
+replay; the existing two model families are references only. Some raw-boundary agreement improves,
+functional-boundary agreement stays unchanged, and added unmatched entries prevent a universal
+accuracy claim. No new model execution, detector, setting or per-song timestamp.
+
+After commit/push/deploy STOP for manual feedback. Then address the separate qualified acoustic
+note-source selection problem; local normalized band change is not dominant instrument identity.
+The wider macrostructure and meter-phase uncertainty remains open, not a reason to repeatedly
+run the same model study or prematurely call T13 fully precise. See the current tracker checkpoint
+for coverage, limits, validation and continuation.
+
+### Musical percussive source correction - T12d (2026-10-28)
+
+After accepted T13g, the next bounded product task expands Musical's choices before visual
+grid/proximity suppression under the SAME existing strong percussive gates. No raw research
+candidate, instrument identity or model pseudo-label is promoted. XR requests a clocked optional
+pool once; Classic and all legacy analysis values remain exact. The first density-inflating
+draft is retained and rejected. Final selection ranks the expanded pool within the unchanged
+legacy Activity budget, with normal Guarded movement and explicit diagnostic provenance.
+The [current tracker](xr-development-tracker.md#current-continuation-checkpoint---t12d-percussive-note-source-2026-10-28)
+records complete three-song replay, negative controls, an additive reviewed schema extension,
+both protocol freezes, limitations and final receipts.
+
+Stop after commit/push/deploy for manual testing. Then continue the main plan, with T14's visible
+HUD work available independently of still-open source identity and macrostructure/meter accuracy.
+No automatic broad model rerun, extra experimental menu mode or unsupported precision claim.
+
+### Generic instrument presentation - T14 (2026-10-28)
+
+After the user's acceptance of T12d, deliver Angular and Orbital with a shared pure seeded
+generator and bounded static adapters. Current stays default and Off retains essential data.
+The existing Visuals menu, localStorage and Copy own this player preference. All important
+information, layout/hit areas, play-space anchors and timing semantics remain unchanged.
+See the [T14 checkpoint](xr-development-tracker.md#current-continuation-checkpoint---t14-generic-instrument-design-2026-10-28)
+for runtime coverage, render evidence and limits. Stop after commit/push/deploy for manual
+readability/selection checks. Only after acceptance continue T15's bounded presentation planner,
+using explicit existing data and retaining a generic fallback; do not infer new musical truth.
+
+### User-directed skip and shared music display - T16 (2026-10-28)
+
+The user accepted T14, then explicitly asked to skip T15 before any planner implementation.
+T15 remains skipped/deferred; do not silently resume it. Continue with T16's required circular
+spectrum in all current Wormhole host paths, reusing published display bands, the authoritative
+focal frame and existing worker/export clocks. Default Off; menu/localStorage/Copy, bounded size
+and opacity, clear center/lower corridor, no musical inference or fabricated waveform.
+See the [T16 checkpoint](xr-development-tracker.md#current-continuation-checkpoint---t16-shared-music-display-2026-10-28).
+Commit/push/deploy and stop for manual testing. After acceptance, T17 is the next main-plan task;
+its toolchain/feasibility questions remain separate from this display implementation.
+
+### WASM feasibility decision - T17 (2026-10-29)
+
+T16 was accepted. The user clarified that WASM acceleration is the goal and ts-rs
+is optional only when justified. The scalar FFT research prototype uses a fixed
+typed-array ABI and an isolated pinned WABT development assembler; no Rust DTOs,
+root dependencies or production backend are introduced. The exact TS transform
+remains the mathematical reference.
+
+The preregistered desktop gate passed on three complete reference recordings:
+30.7-41.0% lower median `analyzeAudio` time including per-analysis initialization,
+exact output/PCM parity and process maxRSS ratios below 1.1. A secondary desktop
+browser No Good observation gave 22.6%. Cold compilation and byte size are reported
+separately; no WAN latency, musical accuracy or gameplay FPS improvement is inferred.
+See the [protocol and measured receipt](../../research/analyzer-lab/candidates/wasm-fft/README.md).
+
+Production promotion is withheld because physical Quest 3 full-path/cold/memory
+evidence is absent. T18 is deferred under its explicit prerequisite, rather than
+silently treating desktop results as headset evidence. After this task's
+commit/push/deploy and manual acceptance, **T19 is the next independent task**.
+T15 remains skipped. Do not resume either deferred task without resolving its gate.
+
+### User-authorized FFT integration - T18 (2026-10-29)
+
+After accepting T17, the user explicitly requested implementing the justified WASM
+acceleration. The measured scalar FFT now has a request-local production adapter,
+Auto/TS/WASM menu/storage/Copy in all hosts, lazy binary loading and whole-input TS
+recovery. The [technical contract](../features/analyzer-wasm.md) records ownership,
+precision, ABI, numerical migration matrix, failure behavior and evidence.
+
+Native full-path gains are37.5-38.4% across the same complete three recordings;
+the actual built-browser No Good worker path improves22.6%. Output hashes remain
+identical within each comparison. A development-browser outlier is separately
+retained. This user direction authorizes reversible integration, not a claim that
+the physical Quest performance gate or the complete numerical WASM port is done.
+Those remain explicit limitations. Stop after commit/push/deploy for manual
+testing; **T19 follows only after acceptance**. T15 remains skipped.
+
+### T19 staged export migration - T19a (2026-10-29)
+
+Quota-aware resource follow-up accepted by the user: T19c1 exact codec/trial and
+configurable memory admission; T19c2 copy/surface/storage review and reductions;
+T19c3 real multi-minute/full/prefix/cancel resource validation. Each slice deploys
+and pauses for manual feedback. T19c1 is implemented as an opt-in MVP isolated
+export repair; browser acceptance is pending. Minimizable controls/background
+editing remain later T19c work, not delivered by these resource changes. The
+[staged contract](../features/export-lifecycle.md#t19c-resource-follow-up---staged-for-quota-aware-delivery)
+records limits and exact remaining scope. No WASM exporter is promoted.
+
+T19c1 accepted for continuation on 2026-10-30. T19c2 now removes the full-input
+JSON copy round trip, recycles bounded transferred PCM buffers, explicitly
+disposes private PostFX storage and replaces the global temporary-file sweep with
+per-job cleanup through termination. Full semantic analysis and the single private
+PCM copy stay intact. Successful File-backed output must stay readable; completed
+cache retention/quota, real cross-tab results and long-job acceptance are explicit
+T19c3 gates. Deploy/manual pause still applies before that next slice.
+
+T19c2 accepted; T19c3 (2026-10-31) now exercises actual synthetic full/prefix/Cancel
+and retry output, independent WebM packet clocks and decoded frame/audio checks.
+The MVP offers confirmed cleanup of this document's finished exports, excluding
+active jobs and other tabs/visits. New filenames avoid the old worker sweep prefix.
+The [current acceptance record](../features/export-lifecycle.md#t19c3---real-output-acceptance-and-explicit-cache-release-2026-10-31)
+distinguishes measurements from remaining dense-scene, reliable peak-memory and
+durable orphan/quota gates. Stop after publication for manual testing; persistent
+controls/background editing remain later T19c work, T20/WASM are not promoted.
+
+T18 was accepted for continuation. First stabilize the existing public workflow:
+synchronous job reservation, latched Stop/Cancel through teardown, suppressed late
+progress/result, interruptible frame/media waits, allocation cleanup and ordered
+asynchronous worker startup. This is the T19a vertical slice; it keeps the current
+renderer/global-state limitations explicit and is followed by deploy/manual pause.
+
+T19b now captures the immutable musical snapshot, copies/owns resources with admission
+checks and integrates a private render context as an opt-in MVP Wormhole preview.
+It adds sequential canonical sampling, honest stage profiling and Opus timing
+repair; Compatible remains default. Full 2060-case run retains 9 exact baseline
+failures; final affected replay passes 221/221. Browser final decode/prefix/Cancel,
+long-duration memory and UI-latency gates remain open after a Computer Use URL
+safety stop. Pause for manual feedback. T19c enables background editing,
+persistent controls/leave guard and complete multi-minute decoded-file acceptance.
+Do not advance to T20 or mark ADR-012 implemented after lifecycle repairs alone.
+See [export lifecycle](../features/export-lifecycle.md) for the delivered boundary.
+
+### Export WASM acceleration schedule - accepted direction (2026-10-29)
+
+T19a accepted. The user requests WASM export acceleration where justified by a
+professional implementation, and asks for risk-based, well-designed tests for new
+behavior. T20 already contained a WASM/FFmpeg evaluation; explicitly bring whole-job
+profiling and algorithm/copy-cost review into T19b. A measured, isolated CPU kernel
+can be prototyped in T19c without waiting for a new format. Codec/remux/FFmpeg choice
+remains T20a after its format decision. Promotion is conditional on the existing
+>=15% whole-job gain, <=5% protected slowdown and export correctness/memory/control
+gates. Reject a losing candidate without blocking T19 delivery or adding a default
+backend. No WASM exporter, package, runtime switch or speedup is delivered by this
+schedule update. T19b has since delivered the foundation above; next is T19c
+after manual feedback, not T20. No whole-job WASM speed result is claimed.
+
+The [detailed scheduled work and source findings](../features/export-lifecycle.md#scheduled-export-acceleration---user-direction-2026-10-29)
+define measurement scope, reference sampling, parity, cold/warm costs and primary
+sources. Apply the [export validation matrix](../governance/testing-validation.md#export-refactor-and-acceleration)
+before the implementation; mocked controls alone cannot satisfy decoded-file or
+browser performance acceptance. The T19a failed browser smoke remains open.

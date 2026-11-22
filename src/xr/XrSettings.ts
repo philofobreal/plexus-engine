@@ -5,6 +5,7 @@
 // - `chart`        the chart is regenerated from the captured analysis and playback rewinds;
 // - `session`      the chart stays, but the game configuration changes, so playback rewinds;
 // - `presentation` applied live, even mid-song (the score and the chart are untouched).
+// - `analysis`     numerical backend for the next load; no current-session work.
 //
 // Adding a setting means adding one descriptor here; no menu or controller code changes.
 
@@ -16,6 +17,7 @@ import { DEFAULT_XR_BACKGROUND_SETTINGS, normalizeBackgroundSettings, type XrBac
 import { DEFAULT_XR_APPEARANCE_SETTINGS, normalizeAppearanceSettings, type XrAppearanceSettings } from './XrAppearanceSettings';
 import { DEFAULT_XR_PLAY_SETTINGS, normalizePlaySettings, resolvePlayProfile, type XrPlayProfile, type XrPlaySettings } from './XrPlayProfile';
 import { DEFAULT_XR_SYSTEM_SETTINGS, normalizeSystemSettings, type XrSystemSettings } from './XrSystemSettings';
+import { normalizeMusicDisplay } from '../types/MusicDisplay';
 
 export interface XrSettings {
     /** Note speed and saber length (session scope: the chart stays, the stage and judging change). */
@@ -30,9 +32,9 @@ export interface XrSettings {
     readonly system: XrSystemSettings;
 }
 
-export type XrSettingScope = 'chart' | 'session' | 'presentation';
+export type XrSettingScope = 'chart' | 'session' | 'presentation' | 'analysis';
 /** Strongest first: a change set is handled by its strongest scope. */
-const SCOPE_ORDER: readonly XrSettingScope[] = ['chart', 'session', 'presentation'];
+const SCOPE_ORDER: readonly XrSettingScope[] = ['chart', 'session', 'presentation', 'analysis'];
 
 export type XrSettingSectionId = 'gameplay' | 'choreography' | 'background' | 'character' | 'material' | 'cosmos' | 'wall' | 'cockpit' | 'system';
 
@@ -99,8 +101,11 @@ type GenerationKey = keyof RhythmGenerationSettings;
 
 function generationChoice(id: GenerationKey, label: string, choices: readonly XrSettingChoice[]): XrChoiceSetting {
     return { id, section: 'choreography', label, scope: 'chart', kind: 'choice', choices,
-        read: settings => String(settings.generation[id] ?? (id === 'motionSafety' ? 'legacy' : '')),
-        write: (settings, value) => ({ ...settings, generation: normalizeGenerationSettings({ ...settings.generation, [id]: value }, DEFAULT_XR_GENERATION_SETTINGS) }) };
+        read: settings => String(settings.generation[id] ?? (id === 'motionSafety' || id === 'chartProfile' ? 'legacy' : '')),
+        write: (settings, value) => ({ ...settings, generation: normalizeGenerationSettings({ ...settings.generation,
+            // Musical includes Guarded. Choosing Legacy movement explicitly returns to Classic.
+            ...(id === 'motionSafety' && value === 'legacy' ? { chartProfile: 'legacy' as const } : {}),
+            [id]: value }, DEFAULT_XR_GENERATION_SETTINGS) }) };
 }
 
 function playChoice(id: keyof XrPlaySettings, label: string, choices: readonly XrSettingChoice[]): XrChoiceSetting {
@@ -123,6 +128,13 @@ function cosmosRange(field: keyof XrBackgroundSettings['cosmos'], label: string,
         read:settings=>Math.round((settings.background.cosmos?.[field]??(field==='sky'?0:1))*100),
         write:(settings,value)=>({...settings,background:normalizeBackgroundSettings({...settings.background,
             cosmos:{...settings.background.cosmos,[field]:value/100}})})};
+}
+
+function musicDisplayRange(field:'size'|'opacity',label:string):XrRangeSetting {
+    return {id:`musicDisplay${field==='size'?'Size':'Opacity'}`,section:'cosmos',label,scope:'presentation',kind:'range',min:0,max:100,step:5,
+        hint:'Central informational display only; keeps the center and lower target corridor open. Saved independently of presets.',
+        read:s=>Math.round(normalizeMusicDisplay(s.appearance.musicDisplay)[field]*100),
+        write:(s,value)=>({...s,appearance:normalizeAppearanceSettings({...s.appearance,musicDisplay:{...normalizeMusicDisplay(s.appearance.musicDisplay),[field]:value/100}})})};
 }
 function grainRange(field: keyof XrGrainMaterial, label: string, hint: string): XrRangeSetting {
     return { id: `grain${field[0].toUpperCase()}${field.slice(1)}`, section: 'material', label, scope: 'presentation', kind: 'range',
@@ -192,6 +204,9 @@ export const XR_SETTINGS: readonly XrSettingDescriptor[] = [
         { value: 'normal', label: 'Normal', hint: '1.0 m blade. The start frame moves back so the whole reach is judged.' },
         { value: 'long', label: 'Long', hint: '1.1 m blade for long reaches; the stage adapts its distance.' },
         { value: 'auto', label: 'Auto', hint: 'Follows the play space: 1.0 m, or 1.1 m in the Tall space.' }]),
+    generationChoice('chartProfile', 'Chart profile', [
+        { value: 'legacy', label: 'Classic', hint: 'The previous chart vocabulary; Movement chooses its motor policy.' },
+        { value: 'musical-v1', label: 'Musical', hint: 'Local rhythm and spectral changes select accepted events before Guarded movement. Section labels do not force calm patterns. Missing frame evidence uses event strengths; missing sections falls back to Classic / Guarded.' }]),
     generationChoice('difficulty', 'Difficulty', [
         { value: 'easy', label: 'Easy', hint: 'Slow and spacious: fewer targets, more free cuts, gentle moves.' },
         { value: 'normal', label: 'Normal', hint: 'The standard challenge.' },
@@ -216,7 +231,7 @@ export const XR_SETTINGS: readonly XrSettingDescriptor[] = [
         { value: 'even', label: 'Even', hint: 'Both hands share the work evenly.' },
         { value: 'right', label: 'Right', hint: 'The right hand carries more primary beats.' }]),
     generationChoice('motionSafety', 'Movement', [
-        { value: 'legacy', label: 'Legacy', hint: 'The previous authored movement policy and note sequence.' },
+        { value: 'legacy', label: 'Legacy', hint: 'The previous authored movement policy and note sequence. Also returns Chart profile to Classic.' },
         { value: 'guarded', label: 'Guarded', hint: 'Reserve stroke recovery, hand clearance and overhead rest. Simplify unsafe placement, then omit infeasible groups. Regenerates the chart.' }]),
     generationChoice('zones', 'Zones', [
         { value: 'split', label: 'Own side', hint: 'Each saber stays in its own half.' },
@@ -228,6 +243,19 @@ export const XR_SETTINGS: readonly XrSettingDescriptor[] = [
             { value: 'on', label: 'On', hint: 'The music-driven Wormhole behind the runway (the heaviest part of the frame).' }],
         read: settings => (settings.background.wormhole ? 'on' : 'off'),
         write: (settings, value) => ({ ...settings, background: normalizeBackgroundSettings({ ...settings.background, wormhole: value === 'on' }) }) },
+    { id:'musicDisplay',section:'cosmos',label:'Music display',scope:'presentation',kind:'choice',
+        choices:[{value:'off',label:'Off',hint:'Hide the spectrum; no additional display draw.'},
+            {value:'spectrum',label:'Spectrum',hint:'24 precomputed track-relative bands (20 Hz–16 kHz), with an open center and lower corridor.'}],
+        read:s=>normalizeMusicDisplay(s.appearance.musicDisplay).mode,
+        write:(s,value)=>({...s,appearance:normalizeAppearanceSettings({...s.appearance,musicDisplay:{...normalizeMusicDisplay(s.appearance.musicDisplay),mode:value==='spectrum'?'spectrum':'off'}})})},
+    musicDisplayRange('size','Spectrum size'),musicDisplayRange('opacity','Spectrum opacity'),
+    { id: 'hudStyle', section: 'background', label: 'HUD design', scope: 'presentation', kind: 'choice',
+        choices: [{ value: 'classic', label: 'Current', hint: 'Existing instrument frame' },
+            { value: 'angular', label: 'Angular', hint: 'Cut corners and segmented lines' },
+            { value: 'orbital', label: 'Orbital', hint: 'Rounded frames and orbital marks' },
+            { value: 'off', label: 'Off', hint: 'Essential information without decorative frames' }],
+        read: s => s.appearance.hudStyle ?? 'classic',
+        write: (s, value) => ({ ...s, appearance: normalizeAppearanceSettings({ ...s.appearance, hudStyle: value as XrAppearanceSettings['hudStyle'] }) }) },
     { id: 'noteDesign', section: 'background', label: 'Note design', scope: 'presentation', kind: 'choice',
         choices: [
             { value: 'classic', label: 'Classic', hint: 'Chamfered blocks with an arrow to follow; dots allow any direction.' },
@@ -281,6 +309,13 @@ export const XR_SETTINGS: readonly XrSettingDescriptor[] = [
             spiralDirection: value as XrAppearanceSettings['spiralDirection'] }) }) },
     grainRange('arms', 'Spiral arms', 'Number of density-wave arms brightening the grains on their crest.'),
     grainRange('density', 'Grain density', 'Additional grain copies for a denser tunnel.'),
+    { id: 'analysisBackend', section: 'system', label: 'Analysis backend', scope: 'analysis', kind: 'choice',
+        choices: [
+            { value: 'auto', label: 'Auto', hint: 'Next audio load: WebAssembly FFT when available, otherwise TypeScript. No chart regeneration now.' },
+            { value: 'typescript', label: 'TypeScript', hint: 'Next audio load: use the unchanged numerical reference for comparison.' },
+            { value: 'wasm', label: 'WebAssembly FFT', hint: 'Next audio load: prefer the scalar WASM FFT. Failed loading/execution retries the complete analysis in TypeScript.' }],
+        read: settings => settings.system.analysisBackend ?? 'auto',
+        write: (settings, value) => ({ ...settings, system: normalizeSystemSettings({ ...settings.system, analysisBackend: value as XrSystemSettings['analysisBackend'] }) }) },
     { id: 'presentationMode', section: 'system', label: 'Wormhole mode', scope: 'presentation', kind: 'choice',
         choices: [
             { value: 'hybrid', label: 'Hybrid', hint: 'Complete background image with the selected spatial field. Quality controls raster resolution; distance places the image.' },

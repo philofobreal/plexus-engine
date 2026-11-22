@@ -15,6 +15,14 @@ export interface VisualAnalysisSnapshot {
     /** Prepared once, offline, by the host facade; consumers never regenerate it. */
     performancePlan: PerformanceAutomationPlan;
 }
+/** Render workers have no acoustic-activity consumer. Keep the host publication/cache key
+ * intact and omit this growing evidence tree only at worker preparation, never per frame.
+ */
+export function projectRenderWorkerAnalysis<T extends { trackAnalysis: TrackAnalysis }>(analysis: T): T {
+    if (!analysis.trackAnalysis?.musicActivity && !analysis.trackAnalysis?.rhythmOnsets) return analysis;
+    const { musicActivity: _unused, rhythmOnsets: _chartOnly, ...trackAnalysis } = analysis.trackAnalysis;
+    return { ...analysis, trackAnalysis };
+}
 /**
  * Read-only apparent vanishing point of the rendered image, normalized to the canvas half-extent:
  * (0, 0) is the canvas center, +x is right, +y is up. The source owns and mutates it in place.
@@ -118,6 +126,7 @@ export interface CanvasVisualSource {
  * source keeps resolving its own tuning and only layers these on top.
  */
 export interface CanvasVisualPresentation {
+    readonly musicDisplay?: import('./MusicDisplay').MusicDisplaySettings;
     /** Optional XR wall-only overrides. Missing preserves the host's existing optics policy. */
     readonly wall?: Readonly<Partial<import('./WormholeWallPresentation').WormholeWallPresentation>>;
     /** Coherent twist override only; auto retains the authored/automation direction. */

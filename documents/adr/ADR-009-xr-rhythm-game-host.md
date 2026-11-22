@@ -2,6 +2,15 @@
 
 ## Status
 
+WH-01 (2026-11-07) adds one data/shader-only exception: the XR grain material and
+line GPU adapters may import `src/visuals/gpu/WormholeGpuShaders.ts`. Only the
+shared carrier contracts may be imported by that leaf; Three/resources/state/UI
+remain outside it. WH-02 extracts the original shader bodies unchanged, with hash
+regressions, and adds a plain WebGL2 laboratory adapter plus separate strict 2D
+profiles. Other XR visual-runtime imports stay
+forbidden. See the [common render contract](../audits/wormhole-wh01-contract-baseline.md)
+and the updated architecture/purity guards. No XR shader or default changes here.
+
 Accepted and implemented; runtime candidate awaiting physical Quest 3 acceptance.
 
 ## Date
@@ -1477,3 +1486,423 @@ Retain the equivalent Band proposal bucket search and functional regressions. Re
 ## Addendum AV — T11a accepted-event provenance (2026-10-24)
 
 A dependency-light musicEvents contract projects the existing accepted hits into sample/song time with explicit real-window support and engineering uncertainty. It does not detect or retime sound. The analyzer owns publication, the worker transports unchanged, the canonical normalizer validates clock/association and clones. IDs are local to this analysis; no fabricated PCM or instrument identity. Existing BeatEvent meanings, DSP, chart and cache identity stay unchanged. Tonal/vocal unsupported and dominance unknown are enforced, not inferred from heuristic scores. [Scope and remaining T11 work](../features/music-events.md). No new setting, source tree archive or report generator.
+
+## Addendum AW — T12a section-led Musical chart and larger menu (2026-10-25)
+
+The user ended T11 research as a prerequisite to visible gameplay work, retaining its evidence
+and unsupported recognition capabilities. Gameplay owns the opt-in `chartProfile: musical-v1`.
+`RhythmChartSource.sections` carries existing published intervals as plain data; the controller
+uses the captured analysis, never re-analyzes a track for a profile switch. Default/absent/Classic
+retains historical chart goldens. Musical always normalizes to Guarded before lead reflection;
+the final movement guard remains after overhead placement. Selecting Movement Legacy explicitly
+returns to Classic. Selecting Classic alone retains the displayed Movement choice.
+
+Complete finite, contiguous, known-label sections are required. Missing, incomplete, overlapping
+or invalid context falls back to the Classic planner with Guarded movement; the track panel
+reports that fallback. Section boundaries clip phrases, never create or shift a note timestamp.
+Accepted indexed BeatEvents remain the only rhythmic source, including both notes of a pair.
+Grid and automation only organize actual hits. No `musicActivity` or research candidate becomes
+scoring-eligible. Original event IDs/types/times, sidecar attachment and generation publication
+rules remain authoritative.
+
+Intro/break/outro keep a calm vocabulary, mid-row own-side proposals and wider spacing; builds
+develop pulse into rising motifs and tighter spacing; verse and drop/peak use driving/impact
+families. Compatible authored gestures choose an entry within that vocabulary. Activity,
+Variation, hand policy, lead, zone and difficulty still constrain it. Safety may simplify/drop
+proposals, so compact calm positions are an artistic intent, not a replacement motor rule.
+The profile is a player chart policy, not a visual preset parameter. Choreography owns its
+descriptor, persistence, Copy and chart-restart scope alongside the existing controls.
+
+At user request the whole canvas menu grows to 1280×900 and its world-space panel to 1.60×1.125m,
+retaining physical text size and one texture/draw. Nine rows fit with full controls and separate
+header/hint/footer regions; categories stay together without new tabs. Desktop placement fits
+effective camera FOV/aspect/zoom, and a projection change refits an open panel without repainting
+its texture or rebuilding a chart. Headset placement retains the existing 1.3m distance.
+Textures still redraw only on displayed-state changes, and no gameplay/DSP work enters rendering.
+
+T12a is the visible section-character portion of T12. General tonal/vocal/dominance source
+selection and fusion require qualified producers and remain deferred, not inferred from section
+names. Full per-event rejection diagnostics are a later T12 delivery. Physical Quest comfort
+and musical/gameplay acceptance remain manual. [Current evidence](../audits/xr-development-tracker.md#historical-checkpoint---t13a-measured-structure-2026-10-26).
+
+## Addendum AX — T12a1 hand recovery and cockpit default Off (2026-10-25)
+
+Manual T12a feedback exposed permanent one-hand starvation in Guarded. Gameplay owns V2 recovery
+alternatives with explicit holds, physical crossing recovery clearance and bounded preview of
+four real groups before committing shared placement. Existing numeric motion/collision limits,
+onset provenance, pair atomicity and final-after-overhead ordering remain authoritative.
+Preview branches share a read-only history prefix and own only small suffix state; no frame work,
+DSP, new analysis field or player switch. [Model](../audits/xr-movement-contract.md#version-2--recovery-without-permanent-hand-starvation-t12a1-2026-10-25).
+
+The user additionally requires Cockpit Off by default. XR appearance normalization returns Off
+for absent/invalid values, while explicit saved Off/Reduced/Full remain respected. Title keeps
+its existing Scroll preference but is hidden with Cockpit Off. Reset defaults now selects Off;
+no forced migration of a player's explicit choice, geometry deletion or menu/persistence change.
+Historical T07 default-Full descriptions remain delivery records. All unrelated user settings,
+including Wall Off and the MVP/XR Offscreen paths, stay unchanged.
+
+
+## Addendum AY - T12b source-event chart decisions (2026-10-25)
+
+Gameplay owns an opt-in detailed build beside the unchanged array-returning `buildRhythmChart`.
+Both call the same planner, Tall overhead policy and final movement guard. A diagnostic collector
+records the first actual rejection for every original `source.events` index, including filtered
+input, pair preparation, section/phrase/echo/run policy, combined spacing, hand policy, overhead
+rest/parity and authoritative guard rejection. Spacing includes its earliest allowed time and
+required gap; movement rejection includes the actual issue codes. Preview branches never report.
+Intensity is an engineering strength, not confidence; type 3 can be an FX transient. No invented
+classifier, duplicate detector, confidence rejection, onset or musical identity is introduced.
+
+A selected onset and a two-note accent each count as one retained source event. Proposed IDs and
+final note IDs stay distinct. Final hands are read after reflection, not inferred from ID suffixes.
+Guard revoicing is retained, separately annotated/counted, and does not include overhead lifts.
+Every final note must belong to exactly one source decision. The source array remains immutable;
+records refer to its original indices, rather than sort order or approximate timestamps.
+
+XR owns publication under the existing generation guard and the existing System > Diagnostics
+switch. The shared menu's main/pause view and desktop track panel show cached summaries; Copy
+stats / Copy diagnostics includes the complete v1 decision JSON plus settings, immediately after
+chart-ready without waiting for background playback. No new tab, setting record, URL switch,
+preset parameter or automatically written measurement file. Full JSON serializes on Copy only;
+the DOM contains summary counters, and no detailed chart work runs in a frame callback.
+With Diagnostics off the normal builder allocates no trace. Turning it on for an existing chart
+rebuilds accounting once from captured analysis and prepared plan, without analysis, playback
+reset or session chart publication. New chart/load, analysis error, disposal and diagnostic
+toggle invalidate old records and old performance summaries. A background/VR/halo error does
+not invalidate an otherwise valid chart report.
+
+T12b completes rejection accounting for the supported accepted-BeatEvent path. General accepted
+music-event arbitration, tonal/vocal source selection and fusion remain deferred with the T11
+qualification limits; T12 is not claimed fully complete against the original recognition scope.
+This deferred capability does not require reopening research before T13's independent cue and
+visual-arrival work. Wall remains Off and cockpit defaults Off; MVP/XR Offscreen paths unchanged.
+
+
+## Addendum AZ - T13a measured structural interpretation (2026-10-26)
+
+The user approved the audit recommendations, then explicitly declined manual reference timecodes
+and requested automatic correction from existing measurements. Structural interpretation therefore
+precedes cue-role/arrival work. This delivery is a versioned production interpretation policy,
+not a newly qualified tonal/vocal detector or a claim of annotated musical accuracy.
+
+Analyzer owns pure `interpretTrackStructure`; AudioEngine calls it once inside the existing
+request-id-protected analysis_done publication, after normalization and before callbacks/stems.
+Every host receives the same corrected TrackAnalysis sections. Raw algorithm7 worker output,
+accepted events, frame/grid/cue/pattern timestamps and original section boundaries remain unchanged.
+No renderer callback, new FFT, audio clock, worker request option, preset key or player toggle.
+The optional structureInterpretation v1 sidecar retains original/corrected labels, reason codes,
+weighted measured context and per-bar concurrent spectral shares. Diagnostics/Copy are controlled
+by the existing persisted System switch. Summary is cached; full JSON serializes on explicit Copy.
+The application writes no experimental measurement files.
+
+Supported complete physical-RMS bar coverage is required. Availability is checked against RAW
+worker bars before normalizer defaults erase missing bands. Legacy/malformed/quiet/stationary
+inputs abstain. A supplied host-derived sidecar is stripped at the worker boundary; the pure
+helper reuses a previous result only after recomputing exact associated measurements/labels.
+RMS normalization is relative to the track. Rhythm combines accepted type1/2 event rate and
+spectral-change density; it is not isolated drum recognition. Short bar rate support is bounded.
+Low/mid/high values are FFT magnitude shares, not independent band power or instrument identity;
+partial spectral coverage is unavailable rather than negative evidence.
+
+Intro requires opening context before the body; outro requires terminal context without a later
+supported body return. Drop requires a measured rhythmic/energy arrival after withdrawn/build
+context; a supported rhythm-and-spectrum return can qualify at equal RMS. Build requires observed
+energy AND rhythmic increase; a fixed time ramp is not its evidence. Break can follow joint
+energy/rhythm withdrawal or rhythmic withdrawal with spectral redistribution despite a prominent
+mid/high texture. Peak compares sustained upper activity to other active SECTION means and their
+spread, not a fixed margin above single-bar peaks. Continuing/ambiguous body remains verse; this
+means a structural body role, not a recognized sung verse. Labels remain uncalibrated hypotheses.
+
+This changes host behavior: both Musical and Classic charts may change through the shared visual
+plan, and section score weights/maxima can change. HUD, scoring, halos and new auto plans all read
+one corrected section list. Existing explicit saved MVP journeys remain user-owned and may retain
+older plans. Raw-v7 cue/pattern labels/signatures are retained with their original provenance;
+recurring pattern occurrences are not relabeled from one occurrence. Cue placement roles, actual
+boundary relocation, onset-source recognition, local attention switching and visual arrival/morph
+contracts remain subsequent tasks. [Current evidence](../audits/xr-development-tracker.md#historical-checkpoint---t13a-measured-structure-2026-10-26).
+
+
+## Addendum BA - T13b cue purposes and causal scene placement (2026-10-26)
+
+This historical checkpoint's hard entry-start bound is superseded only for evidence-supported
+scene entries by [T13g](ADR-005-visual-os-style-system.md#addendum-estimated-scene-entry-refinement---t13g-2026-10-28).
+
+T13a was accepted for continuation. T13b corrects ordinary production placement without opting
+into experimental attack timing. Automation owns the pure gate; the scene adapter and legacy
+factories explicitly emit the requested evidence family and half-open originating scene/section
+window in optional cuePlacement. This is a visual proposal, not a detected musical event.
+The shared accepted cues, novelty and boundary candidates remain the only anchor sources.
+No new detector, synthetic cue, BeatEvent, clock, worker field, preset switch or frame DSP.
+
+A real first scene requests scene-entry: same section role, then accepted structural evidence,
+never before its originating scene. Internal visual envelope starts request structure because
+micro-choreography schedules visual behaviour changes and does not detect drums. Actual impact
+factories request attack; optional visual decay requests release and can be omitted when release
+evidence is unavailable. EvolutionPhase, variantRole and heuristic point confidence do not prove
+an acoustic event. Explicit requests never fall back to unrelated evidence. Scene bounds intersect
+original neighbour midpoints and the existing +/-4-second search; scene ends are exclusive.
+Untyped legacy normal plans keep their old generic ranking. Old explicit experimental inference
+remains compatibility-only; every freshly generated production plan carries its explicit purpose.
+
+Manual/locked/edited points remain user-owned. Only an explicit opening scene gets the initial
+state exception; a late first surviving scene cannot be moved to zero. A following scene entry
+wins a close collision with a previous scene's small evolution point. Indexed gate decisions
+retain each original proposal, requested purpose/window, selection or omission and collision reason;
+duplicate point IDs do not falsify omittedTimes. Role selection retains the selected source's own
+kind/confidence at shared timestamps. Valid cuePlacement survives existing Copy/Load; selected
+cueAnchor and the derived report are not transferred as fresh evidence. XR caches the count in
+the existing Diagnostics drawer and serializes the full current ledger only on explicit Copy;
+load/regeneration/toggle/dispose clear it with the chart report.
+
+All hosts share this gate and its corrected half-open legacy section/cue ownership. Arbitrary
+valid opaque style targets remain automatic instead of acquiring reason:manual and bypassing
+placement. Wall Off, cockpit default Off and existing Offscreen rendering remain unchanged.
+
+This is cue-role and causal-placement correctness, not the T13 target-arrival promotion gate.
+At this checkpoint point.time still starts ownership/morphing; exponential smoothing and geometry safety floors can
+extend visual arrival. The following T13c addendum addresses the preset-base runtime separately. No human precision,
+new instrument recognition or p95 arrival improvement is claimed. [Evidence and next step](../audits/xr-development-tracker.md#current-continuation-checkpoint---t13b-cue-purposes-2026-10-26).
+
+## Addendum BB - T13c finite preset-base deadlines (2026-10-26)
+
+Generated cuePlacement selects finite interpolation on the existing song clock. Point.time remains
+the START; the endpoint is time + the authored/scaled morphDurationSec. Linear, easeInOut and
+normalized exponential curves reach exact endpoints, including zero and sub-0.2-second durations.
+Legacy untyped plans and manual morphs retain their prior exponential law and safety floor.
+This is not a migration of cue times to arrival times and does not anticipate semantic events.
+
+AutomationTuningTimeline owns pure cached preset-base anchors: immutable plan/payload/policy/seed
+identity, cumulative filtered field ownership, partial-preset inheritance, interrupted starts,
+and binary clock sampling. A missing asset fences the unknown suffix without disabling the known
+prefix. Canonical raw owned fields are restored before semantic resolution on point/revision/seek
+changes; semantic/manual deltas are composed after host gains, never baked into cached endpoints.
+Unauthored global fields remain host-owned. Normal smoothing resumes after preset arrival.
+No State/audio/DOM dependency or DSP is added to this helper. Asset publication prewarms caches;
+a host gain/presentation policy change can still trigger a bounded lazy rebuild. This is not a
+claim that all preparation is offline. Warm sampling reuses buffers and performs no FFT.
+
+Dashboard cosmic-wormhole and MVP apply the base after semantic resolution and gains, before
+director/draw and worker raster submission. Other dashboard identities retain legacy behavior.
+MVP resolves assets from its own populated presetCache, not the unrelated global preload map.
+XR WormholeFrameContext applies the same contract to native/worker/exact consumers. Signed spiral
+retains its separate coherent owner; only authored/inherited spiral fields acquire automation
+ownership. Forced Left/Right applies after sampling the authored magnitude. Stable per-track
+seeds and canonical partial inheritance support direct/backward seeks. Actual point references,
+load/plan revisions and payload availability guard late application; duplicate IDs no longer
+collapse morph-scale duration lookup. No second worker interpolation or new clock is introduced.
+
+Particle trails, existing emitted geometry and semantic envelopes retain their own lifetimes.
+Their total visible arrival, semantic pre-roll and cue-at-arrival are subsequent work; no human
+musical precision/p95 promotion is established. No analyzer/event/chart timestamp, detector,
+schema, setting or storage migration. Wall Off, cockpit default Off and MVP/XR Offscreen remain.
+[Validation and handoff](../audits/xr-development-tracker.md#current-continuation-checkpoint---t13c-finite-preset-base-deadlines-2026-10-26).
+
+## Addendum BC - T13d preset-base arrival at the canonical cue (2026-10-26)
+
+T13c was accepted. Canonical point.time, selected source time, originating cue window and logical
+trigger remain unchanged. A render-only AutomationMorphWindow pre-rolls an automatic typed point
+to arrive at point.time, starting no earlier than its predecessor's canonical time. Eligibility
+requires cuePlacement, unlocked and non-manual status on BOTH points. A late first state, manual,
+locked or legacy predecessor keeps start + duration scheduling; zero-time state is established.
+This conservative exception preserves protected morphs rather than interrupting them early.
+No new clock, detector, plan field, storage migration or player switch is added.
+
+The shared scaling law bounds eligible durations by the PRECEDING gap; protected/legacy spans
+keep the following-gap rule. Already-established automatic time-zero states consume no morph
+budget. Dashboard/MVP use their existing cached scaled view; XR context applies the same default
+scale projection once on fully automatic typed plan publication, leaving the borrowed plan immutable.
+Mixed, legacy and protected XR plans keep their exact former path and authored durations. Explicit
+dashboard/MVP global scale controls retain their existing host policy for edited plans. Rebuild triggers and prewarming
+remain those of T13c; warm sampling does no DSP or asynchronous work.
+
+Finite/signed anchors sample their preceding curve at the new window.start. Logical cue lookup
+remains separate from render-window lookup. Before the cue, semantic/manual deltas come from the
+CURRENT logical target; newly acquired continuous keys fade an inherited host offset to prevent
+an ownership snap. Enum/gate fields stay on the logical target until its cue. Signed magnitude
+and direction have separate ownership; a magnitude preset also acquires its existing implicit
+Right default. Unowned components keep the host value, and inherited newly owned components
+interpolate coherently. The player's XR forced direction still applies last. Disturbance anchor
+id/time remains the logical cue token, so pre-roll does not fire its pulse or event early.
+
+The shared TimelineCanvas caches windows by immutable point-array identity, draws the actual
+typed finite curve before the unchanged cue, and labels its endpoint ARRIVE. Start-based spans
+retain their duration handle; generated arrival spans are edited through the inspector. Curve
+hit testing uses that same window. Actual point edits, move and nudge mark reason:manual and
+clear stale cueAnchor; a no-op or mere selection does not. cuePlacement remains provenance and
+its manual point retains T13c start-duration interpolation. No analyzer, gameplay or event index
+ownership moves into this presentation helper.
+
+Only preset-base numeric arrival is guaranteed. Semantic envelopes, emitted particles, geometry
+lifetimes and perceptual musical alignment remain independent; no p95/human-precision promotion.
+Wall Off, cockpit default Off and MVP/XR Offscreen remain. [Evidence](../audits/xr-development-tracker.md#current-continuation-checkpoint---t13d-preset-base-cue-arrival-2026-10-26).
+
+## Addendum BD - T13e continuous semantic timing (2026-10-26)
+
+ADR-003 scored transitions already contain pre-roll; MotifRuntimeAdapter samples adjacent knots
+continuously only when explicit transition identity/span/progress agree. Published canonical
+frame/token metadata stays separate and immutable. Ordinary/legacy/mismatched frames hold.
+The resolver uses a reusable optional output buffer and writes only semantic-owned target keys.
+Raw base snapshots and finite seeds never inherit the preceding semantic delta, including on
+partial preset changes, reverse seek and cross-track load handoff.
+
+Cosmic dashboard/MVP and shared WormholeFrameContext restore a render-only semantic projection,
+morph/sample the independently gain-resolved preset base, then apply its resolved semantic delta
+once. Exact pre-overlay values are stored to avoid clamp drift; object identity and last-written
+values protect unrelated writes. MVP copies its shared gain scratch. Finite/signed automation
+receives the same resolved base. Other dashboard identities keep their prior consumer path.
+ADR-004 imported score window/interpolation rules and the producer plans remain unchanged.
+No new clock, worker interpolator, DSP, setting, DTO or storage migration.
+
+Natural geometry/particle lifetimes are preserved; numeric semantic timing does not establish
+perceptual arrival or the annotated p95 musical precision gate. This completes the current
+bounded timing foundation; after manual acceptance continue T12 local musical attention.
+Wall Off, cockpit default Off and existing Offscreen paths remain. [Evidence and limits](../audits/xr-development-tracker.md#current-continuation-checkpoint---t13e-semantic-timing-2026-10-26).
+
+## Addendum BE - T12c/1 local Musical attention (2026-10-27)
+
+The existing Musical setting now ranks accepted events using local relative intensity, explicit-
+clock frame spectral CHANGE and actual event spacing. Three equal-width groups of the published
+24-band balance describe change, not isolated source power or instrument identity. Narrow-band
+flux is not mixed into one group at a different scale. XR passes a compact event-associated
+projection, never copies PCM or changes the worker contract. Invalid/missing evidence explicitly
+uses event-only ranking; incomplete sections retain Classic/Guarded fallback. Classic output and
+motor limits stay intact. No new setting, storage migration, FFT or render-loop analysis.
+
+Activity/Difficulty set a local feasible event budget. A maximum-weight interval subset selects
+original source indices before hand/layout/Guarded decisions. Musical removes cyclic section-
+label vocabulary, echo-half-window suppression, automatic section/phrase silence and advance
+pair reservation. Dense-run fatigue and motor safety remain. Together explicitly requests more
+shared accents on real selected events; other patterns require local contrast and wider pair
+cadence. Stable measured windows may merge into motor phrases without resetting on visual cues.
+
+The user limited remaining account budget and requires approval between subtasks. This delivery
+is T12c/1: selector, XR integration, controls and first full No Good replay. T12c/2 is the broader
+three-recording transfer comparison/calibration, only after explicit continuation. The full-song
+external structural-model study follows separately, as the user selected; no model installation,
+inference, corrected boundaries or validated functional structure is claimed here.
+[Current evidence](../audits/xr-development-tracker.md#current-continuation-checkpoint---t12c1-local-attention-2026-10-27).
+
+## Addendum BF - T12c/2 offline transfer observer (2026-10-27)
+
+The existing recording CLI now exports a pure, import-safe comparison observer. It validates
+source-index association and explicit frame clocks, deduplicates paired hands by source index,
+and compares both policies using common min-count weights within 4-second strata at offsets
+0 and 2. Missing evidence abstains; empty and one-sided support remain visible. This observer
+has no production consumer or new DTO/storage/worker contract. Its published normalized band
+change is a self-feature measurement, not raw flux, source identity or independent accuracy.
+
+Three full recordings preserve canonical source/PCM identity and valid motor-model output.
+Mixed transfer evidence does not justify runtime recalibration; T12c/1 behavior is retained.
+The separate external full-song structure study requires user continuation after this handoff.
+[Evidence and limits](../audits/xr-development-tracker.md#current-continuation-checkpoint---t12c2-transfer-review-2026-10-27).
+
+## Addendum BG - T12d percussive chart source and independent density budget (2026-10-28)
+
+XR requests the optional percussive-pool-v1 once through AudioEngine. The analyzer unions every
+unchanged visual hit with the SAME existing strong supplemental percussive peaks before visual
+grid/proximity suppression. Existing adaptive floor, sustain/bass exclusions and engineering
+type/intensity mapping are shared, not retuned. The legacy event/cue/grid/section publication is
+unchanged; no research-only musicActivity/acousticOnsets candidate is promoted. The pool contains
+frame-window timestamps, not instrument classes, calibrated confidence or refined acoustic truth.
+
+Shared types and normalization validate algorithm, exact sample/hop/window clock, strict frame
+order, finite unit intensity/type and inclusion of every published legacy hit. Invalid/missing
+pools explicitly fall back. Experimental accepted-event retiming retains its old source and
+does not mix refined times with frame peaks. The JSON result schema adds only this optional
+strict object; every prior schema constraint is retained and its previous bytes are archived.
+The source-evolution registry retains prior reviews and exact old sources, not new old measurements.
+
+The existing persisted/copied Chart profile > Musical selects the pool; Classic retains the
+original event array and output. This is gameplay source ownership, not a visual-preset parameter.
+No new menu switch, storage key, detector threshold control or URL is introduced. The XR facade
+selects before compact attention measurement, tracing, motor guarding and generation-checked
+publication. All diagnostics indices refer to that selected array. The existing drawer/Copy
+reports source kind, potential extra events and the separate legacy density budget.
+
+Candidate choice and Activity density are separate: when using the pool, each attention window
+applies the existing fraction/budget formula to the eligible LEGACY event count, then ranks all
+available events. A newly evidenced formerly empty window permits one physically spaced hit;
+an invalid budget fails conservatively. Existing cross-window spacing, fatigue and Guarded
+movement rules stay authoritative. Legacy-only inputs take the exact old attention path. The
+first draft that let pool size raise density is retained as a rejected intermediate measurement,
+not an extra player mode. No weights/tolerances are fitted to per-song references.
+
+Playback, judging, visual event consumption and T13 cue clocks keep their owners. Profile changes
+reuse captured analysis and reset chart/role/diagnostics through the existing generation guard.
+The render-worker preparation projection omits both musicActivity and rhythmOnsets without
+mutating the host snapshot/cache key; no extra per-frame work or packets. Dashboard/MVP omit
+the request flag and retain default analysis/Offscreen behavior. See the
+[T12d checkpoint](../audits/xr-development-tracker.md#current-continuation-checkpoint---t12d-percussive-note-source-2026-10-28)
+for complete recording/source parity, negative controls, limits and the manual gate.
+
+## Addendum BH - shared generic instrument presentation (T14, 2026-10-28)
+
+`src/presentation/InstrumentDesign.ts` owns deterministic seeded pixel-space geometry and tokens,
+independent of the renderer, audio and gameplay. Angular uses chamfered outlines and divided
+rhythm bars; Orbital uses broad rounded outlines, continuous corner arcs and circular floor
+markers. Explicit section names/colors and all essential score/combo/instructions retain their
+meaning. This is a generic visual vocabulary, not a music classifier or a second semantic engine.
+
+The existing Visuals menu adds HUD design: Current (default), Angular, Orbital, Off. It is a
+player presentation preference, saved/copied in the existing version-1 appearance record, not
+a per-track visual preset. Omission/unknown input keeps the exact historical default object.
+Off removes this decoration while retaining data, state/selection feedback and controls; the
+separate Cockpit preference still owns the metal shell and remains Off by default.
+
+The XR adapter consumes bounded static paths (at most 12/192 paths/vertices), caches at most 32
+descriptions, and uses the existing Canvas uploads/merged geometry/instancing. Gate corners are
+continuous indexed ribbons with bounded miters and a single two-sided pass. Style changes
+dispose replaced geometry. The optional cockpit title bezel reuses one lazily created mesh;
+the approved shell, filename atlas and scroll shader retain their implementation. The progress
+ring adds one static uniform inside its existing shader/envelope. No new render-time text,
+random/clock sampling, detector, plan, worker message, analysis or per-segment draw is introduced.
+
+HUD, game menu, callout, song-map caption, section gates, progress ring and title bezel consume
+the same vocabulary. Desktop drawer CSS consumes a static SVG from that description. Text
+fonts, semantic colors, layout rectangles, ray hit areas, Standard/Tall anchors and score data
+remain authoritative. The pure module is available to a future launcher without an XR import;
+T15 may later select bounded presentation variants from explicit published data.
+
+The [T14 checkpoint](../audits/xr-development-tracker.md#current-continuation-checkpoint---t14-generic-instrument-design-2026-10-28)
+records validation, historical test retention and the manual Quest/readability gate. Existing
+musical source identity, macrostructure/meter accuracy and physical-headset performance limits
+remain open; generic HUD styling does not resolve them.
+
+## Addendum BI - optional shared circular spectrum (T16, 2026-10-28)
+
+The user explicitly skipped T15 before implementation. T16 adds an informational circular
+spectrum, not a track-specific HUD planner. `src/types/MusicDisplay.ts` normalizes viewer
+preferences; `src/presentation/MusicSpectrum.ts` samples exactly 24 published perceptual bands
+and projects bounded radial bars. Values are track-relative, logarithmic20 Hz..16 kHz display
+data, not calibrated dB, a spectrogram, PCM waveform or evidence of instrument identity.
+Missing/malformed data hides the display; no realtime FFT or new musical detector exists.
+
+Sampling linearly interpolates adjacent published frames on explicit songTime*sampleRate/hopSize.
+No history, runtime randomness or frame-count phase is accumulated. The clear center is at least
+4.5% of canvas height in radius; a fixed90-degree lower opening leaves the incoming corridor
+clear. Radius/alpha are bounded. Orientation stays upright for clearance; the module never changes
+the existing signed spiral, path, judging, scoring, note geometry or musical cue clocks.
+
+XR: Settings > Cosmos > Music display (Off / Spectrum), Spectrum size, Spectrum opacity.
+MVP/Studio: the existing preview/display controls expose the same three preferences and include
+them in Copy preview settings. These are informational display/readability preferences rather
+than Wormhole preset art; automatic preset changes cannot re-enable or resize them. XR retains
+its version-1 appearance record; MVP/Studio use one device record plexus.musicDisplay. Default
+Off preserves historical appearance object and packet shapes. Cockpit and Wall remain Off.
+
+Raster: `WormholeMusicDisplay` draws at the identity's authoritative focal point in its current
+backend. This includes compatible Canvas/P5, shared WebGL, MVP Offscreen and the exact-frame
+source/worker. Canonical export song time remains authoritative. Background backends clear their
+frame before the display pass, so the spectrum does not become retained afterimage history.
+Display changes have their own embedded redraw flag, separated from tuning/automation invalidation.
+
+Native XR: `XrMusicDisplay` uses the same sampled bands/normalized bar endpoints, displayed
+spatial frame time and focal point. It lazily owns one96-vertex/48-triangle batch, a single
+two-sided pass, fixed buffers and bounded alpha. Geometry uploads only on changed display time,
+source clock/publication or size; changing opacity/pose/distance reuses it. It sits at the scaled
+backdrop distance, behind gameplay, with depth writes disabled. Off disposes the native mesh;
+missing/hidden background suppresses it. Hybrid/native fallback cannot double-render the module.
+
+The [T16 checkpoint](../audits/xr-development-tracker.md#current-continuation-checkpoint---t16-shared-music-display-2026-10-28)
+records source retention, real worker/GPU checks and the manual Quest gate. Optional circular
+spectrogram and PCM oscilloscope modes are not implemented or represented by synthetic waves.

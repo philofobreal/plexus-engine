@@ -1,5 +1,7 @@
-import type { EncodedChunkLike, Muxer } from './Muxer';
+import type { EncodedChunkLike } from './Muxer';
 import { WebMMuxer } from './WebMMuxer';
+import { probeExportEncoding } from './ExportPreparation';
+import { exportStorageName, validExportStorageName } from './ExportStorageLease';
 import type { EncodeFrameRequest, ExportWorkerRequest, StartExportRequest } from './ExportTypes';
 
 interface VideoFrameLike {
@@ -23,6 +25,8 @@ interface VideoEncoderConfigLike {
 }
 
 interface VideoEncoderLike {
+    encodeQueueSize?: number;
+    addEventListener?(type: 'dequeue', listener: () => void): void;
     configure(config: VideoEncoderConfigLike): void;
     encode(frame: VideoFrameLike, options?: { keyFrame?: boolean }): void;
     flush(): Promise<void>;
@@ -43,12 +47,12 @@ interface AudioEncoderLike {
 }
 
 type VideoEncoderConstructor = new (init: {
-    output: (chunk: EncodedChunkLike) => void;
+    output: (chunk: EncodedChunkLike, metadata?: EncodedVideoChunkMetadata) => void;
     error: (error: Error) => void;
 }) => VideoEncoderLike;
 
 type AudioEncoderConstructor = new (init: {
-    output: (chunk: EncodedChunkLike) => void;
+    output: (chunk: EncodedChunkLike, metadata?: { decoderConfig?: { description?: ArrayBuffer | ArrayBufferView } }) => void;
     error: (error: Error) => void;
 }) => AudioEncoderLike;
 
@@ -74,7 +78,7 @@ let opfsFileHandle: FileSystemFileHandle | null = null;
 let opfsAccessHandle: any = null; // FileSystemSyncAccessHandle
 let encoder: VideoEncoderLike | null = null;
 let audioEncoder: AudioEncoderLike | null = null;
-let muxer: Muxer | null = null;
+let muxer: WebMMuxer | null = null;
 let exportSampleRate = 48_000;
 let framesEncodedCount = 0;
 let totalEncodedBytes = 0;
@@ -82,10 +86,17 @@ let totalEncodeTimeMs = 0;
 let peakEncodeTimeMs = 0;
 let submittedVideoFrameCount = 0;
 let keyframeIntervalFrames = 60;
+let queueEvents = false;
 let queueCheckInterval: ReturnType<typeof setInterval> | null = null;
+let profile = false, preparationStarted = 0, preparationMs = 0, firstFrameAt: number | null = null;
+let audioSubmittedSamples = 0, audioConfigured = false;
 
+// OPFS preparation is asynchronous. Preserve command order so frames/finalize
+// cannot overtake start_export and silently disappear before the encoder exists.
+let commandChain = Promise.resolve();
 workerScope.onmessage = (event) => {
-    void handleMessage(event.data);
+    commandChain = commandChain.then(() => handleMessage(event.data));
+    return commandChain;
 };
 
 async function handleMessage(message: ExportWorkerRequest) {
@@ -104,6 +115,8 @@ async function handleMessage(message: ExportWorkerRequest) {
             clearInterval(queueCheckInterval);
             queueCheckInterval = null;
         }
+        for (const resource of [audioEncoder, encoder, opfsAccessHandle]) try { resource?.close(); } catch { /* Already closed. */ }
+        audioEncoder = null; encoder = null; opfsAccessHandle = null; opfsFileHandle = null; muxer = null;
         workerScope.postMessage({
             type: 'export_error',
             message: error instanceof Error ? error.message : String(error)
@@ -112,6 +125,11 @@ async function handleMessage(message: ExportWorkerRequest) {
 }
 
 async function startExport(message: StartExportRequest) {
+    if (message.storageFile !== undefined && !validExportStorageName(message.storageFile)) throw new Error('Invalid export storage filename.');
+    profile = message.profile === true;
+    preparationStarted = profile ? performance.now() : 0;
+    firstFrameAt = null;
+    audioSubmittedSamples = 0; audioConfigured = false;
     const Encoder = workerScope.VideoEncoder;
     if (!Encoder) throw new Error('WebCodecs VideoEncoder is not available in this worker.');
 
@@ -123,29 +141,29 @@ async function startExport(message: StartExportRequest) {
     totalEncodeTimeMs = 0;
     peakEncodeTimeMs = 0;
     exportSampleRate = Math.max(1, Math.round(message.sampleRate || 48_000));
-    const dir = await navigator.storage.getDirectory();
-    for await (const [name] of (dir as any).entries()) {
-        if (name.startsWith('temp_plexus_export_')) {
-            await dir.removeEntry(name);
-        }
+    const defaultBitrate = getDefaultBitrate(message.width, message.height);
+    let config: VideoEncoderConfigLike = {
+        codec: message.codec || 'vp09.00.10.08',
+        width: Math.max(1, Math.floor(message.width)), height: Math.max(1, Math.floor(message.height)),
+        bitrate: Number.isFinite(message.bitrate) && message.bitrate! > 0 ? Math.round(message.bitrate!) : defaultBitrate,
+        framerate: Math.max(1, Math.round(message.fps)), latencyMode: 'quality', bitrateMode: 'constant'
+    };
+    let prepared;
+    if (message.preflight || message.webmBitDepth === 10) {
+        const probeConfig = { ...config, webmBitDepth: message.webmBitDepth };
+        const result = await probeExportEncoding(probeConfig, exportSampleRate, message.hasAudio === true, globalThis, 10_000, report => workerScope.postMessage({type:'export_diagnostic',report})).catch(error => {
+            if (config.bitrate <= defaultBitrate) throw error;
+            return probeExportEncoding({ ...probeConfig, bitrate: defaultBitrate }, exportSampleRate, message.hasAudio === true, globalThis, 10_000, report => workerScope.postMessage({type:'export_diagnostic',report}));
+        });
+        config = result.config; prepared = result.report;
     }
-    const uniqueFileName = `temp_plexus_export_${Date.now()}.webm`;
+    const dir = await navigator.storage.getDirectory();
+    const uniqueFileName = message.storageFile ?? exportStorageName();
     opfsFileHandle = await dir.getFileHandle(uniqueFileName, { create: true });
     opfsAccessHandle = await (opfsFileHandle as any).createSyncAccessHandle();
     opfsAccessHandle.truncate(0);
 
-    const config: VideoEncoderConfigLike = {
-        codec: message.codec || 'vp09.00.10.08',
-        width: Math.max(1, Math.floor(message.width)),
-        height: Math.max(1, Math.floor(message.height)),
-        bitrate: Number.isFinite(message.bitrate) && message.bitrate! > 0
-            ? Math.round(message.bitrate!)
-            : getDefaultBitrate(message.width, message.height),
-        framerate: Math.max(1, Math.round(message.fps)),
-        latencyMode: 'quality',
-        bitrateMode: 'constant'
-    };
-
+    let fileOffset = 0;
     muxer = new WebMMuxer({
         width: config.width,
         height: config.height,
@@ -153,15 +171,25 @@ async function startExport(message: StartExportRequest) {
         codecId: config.codec === 'vp8' ? 'V_VP8' : 'V_VP9',
         sampleRate: exportSampleRate,
         hasAudio: false,
+        vp9HighPrecision: message.webmBitDepth === 10,
         onChunk: (chunk) => {
-            opfsAccessHandle.write(chunk);
+            if (opfsAccessHandle.write(chunk, { at: fileOffset }) !== chunk.byteLength) {
+                throw new Error('WebM storage write was incomplete.');
+            }
+            fileOffset += chunk.byteLength;
+        },
+        rewriteHeader: header => {
+            if (opfsAccessHandle.write(header, { at: 0 }) !== header.byteLength) {
+                throw new Error('WebM header write was incomplete.');
+            }
         }
     });
 
     encoder = new Encoder({
-        output: (chunk) => {
+        output: (chunk, metadata) => {
             if (!muxer) throw new Error('Muxer is not initialized.');
-            muxer.addVideoChunk(chunk);
+            muxer.addVideoChunk(chunk, metadata?.decoderConfig);
+            if (queueEvents) reportQueue();
             framesEncodedCount++;
             totalEncodedBytes += chunk.byteLength;
             if (framesEncodedCount % 30 === 0) {
@@ -182,6 +210,8 @@ async function startExport(message: StartExportRequest) {
         }
     });
     encoder.configure(config);
+    queueEvents = message.queueEvents === true;
+    if (queueEvents) encoder.addEventListener?.('dequeue', reportQueue);
     submittedVideoFrameCount = 0;
     keyframeIntervalFrames = Math.max(1, Math.round(config.framerate));
 
@@ -191,8 +221,9 @@ async function startExport(message: StartExportRequest) {
             if (!AudioEncoder || !workerScope.AudioData) throw new Error('WebCodecs AudioEncoder is not available.');
 
             audioEncoder = new AudioEncoder({
-                output: (chunk) => {
+                output: (chunk, metadata) => {
                     if (!muxer) throw new Error('Muxer is not initialized.');
+                    if (!audioConfigured) { muxer.setAudioConfig?.(metadata?.decoderConfig?.description); audioConfigured = true; }
                     muxer.addAudioChunk(chunk);
                 },
                 error: (error) => {
@@ -221,9 +252,12 @@ async function startExport(message: StartExportRequest) {
             workerScope.postMessage({ type: 'queue_update', size: (encoder as any).encodeQueueSize || 0 });
         }
     }, 50);
+    preparationMs = profile ? performance.now() - preparationStarted : 0;
+    if (prepared) workerScope.postMessage({ type: 'export_prepared', report: prepared });
 }
 
 function encodeFrame(message: EncodeFrameRequest) {
+    if (profile && firstFrameAt === null) firstFrameAt = performance.now();
     if (!encoder) {
         message.bitmap.close();
         postFrameEncoded(message.timestampUs, message.audioPlanar);
@@ -264,12 +298,20 @@ function encodeFrame(message: EncodeFrameRequest) {
         timestamp: message.timestampUs,
         data: message.audioPlanar
     });
-    audioEncoder.encode(audioData);
-    audioData.close();
+    try {
+        audioEncoder.encode(audioData);
+        audioSubmittedSamples += message.audioSampleCount;
+        muxer?.setAudioEndTime?.(audioSubmittedSamples * 1_000_000 / exportSampleRate);
+    } finally { audioData.close(); }
     postFrameEncoded(message.timestampUs, message.audioPlanar);
 }
 
+function reportQueue(): void {
+    if (encoder) workerScope.postMessage({ type: 'queue_update', size: encoder.encodeQueueSize || 0 });
+}
+
 function postFrameEncoded(timestampUs: number, audioBuffer?: Float32Array): void {
+    if (queueEvents) reportQueue();
     if (audioBuffer) {
         workerScope.postMessage({
             type: 'frame_encoded',
@@ -289,7 +331,9 @@ async function finalizeExport() {
     if (!encoder || !muxer) throw new Error('Export encoder is not initialized.');
     if (!opfsFileHandle || !opfsAccessHandle) throw new Error('OPFS export file is not initialized.');
 
+    const beforeVideoFlush = profile ? performance.now() : 0;
     await encoder.flush();
+    const afterVideoFlush = profile ? performance.now() : 0;
     if (audioEncoder) {
         await audioEncoder.flush();
         audioEncoder.close();
@@ -297,18 +341,21 @@ async function finalizeExport() {
     }
     encoder.close();
     encoder = null;
+    const afterAudioFlush = profile ? performance.now() : 0;
 
-    const blob = muxer.finalize();
+    muxer.finalize();
     muxer = null;
-    if (blob) {
-        opfsAccessHandle.write(new Uint8Array(await blob.arrayBuffer()));
-    }
     opfsAccessHandle.flush();
     opfsAccessHandle.close();
     opfsAccessHandle = null;
     const finalFile = await opfsFileHandle.getFile();
     opfsFileHandle = null;
-    workerScope.postMessage({ type: 'export_done', blob: finalFile });
+    workerScope.postMessage({ type: 'export_done', blob: finalFile,
+        ...(profile ? { timings: { workerPreparation: preparationMs,
+            workerInputWindow: firstFrameAt === null ? 0 : beforeVideoFlush - firstFrameAt,
+            workerVideoFlush: afterVideoFlush - beforeVideoFlush,
+            workerAudioFlush: afterAudioFlush - afterVideoFlush,
+            workerMuxAndFileFinalize: performance.now() - afterAudioFlush } } : {}) });
 }
 
 function getDefaultBitrate(width: number, height: number) {

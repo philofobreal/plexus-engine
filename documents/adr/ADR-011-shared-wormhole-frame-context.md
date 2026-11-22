@@ -2,6 +2,45 @@
 
 ## Status
 
+WH-06b (2026-11-08) wires the source into dashboard WebM and MVP WebM/MP4.
+The renderer publishes a dependency-light completion port; export owns its job
+and awaits both synchronous p5 redraw and deferred composition/PostFX. The
+existing Offscreen worker preference enables the exact route; unsupported FPS
+or startup falls back before submission. No preview bitmap or second resolver
+enters export. See [WH-06b evidence](../audits/wormhole-wh06b-export-integration.md).
+Earlier task-scoped descriptions below remain historical.
+
+WH-06a (2026-11-08) accepts the job-bound resolved-input exact source and common
+session extension. Exact transport has no preview density/rate cap; it negotiates
+job/fps/full dimensions and returns one stamped owned image/companion lease.
+Unchanged repeats reuse completed pixels. Float32 material uses the same kernels
+with native Canvas per-layer composition; missing capability uses full Canvas,
+while a GPU failure after a completed exact frame terminates that source.
+See [WH-06a](../audits/wormhole-wh06a-exact-source.md). Host/export wiring and
+integrated output acceptance remain WH-06b, not delivered by this source gate.
+
+WH-04/05 (2026-11-08) deliver the common GPU-material preview session in MVP
+and dashboard. Both retain one host resolver/director and use the same bounded
+broker. WH-05's internal companion capture/ack pairs native crossfade pixels,
+alpha and PostFX with the admitted image's time, reusing the existing two targets.
+The worker wire is unchanged by WH-05. Product exact GPU export remains WH-06,
+selectable Takarékos/Turbó WH-07; the retired isolated MVP export is not restored.
+See [WH-05](../audits/wormhole-wh05-dashboard-composition.md) and
+[ADR-006's asynchronous companion](ADR-006-renderer-owned-visual-identity-crossfade.md#wh-05-asynchronous-preview-companion-2026-11-08).
+Earlier foundation/proposal descriptions below retain their historical scope.
+
+WH-01 (2026-11-07) accepts the common frame stamp and staged ownership contract
+in [WH-01](../audits/wormhole-wh01-contract-baseline.md). The common GPU session
+and host ownership transfer remain WH-02/03/04 work. Existing clocks, gains and
+live worker messages are unchanged by this foundation.
+
+WH-03a (2026-11-07) extracts the shared gain/morph/projection and signal stage,
+plus host semantic cursor/cache, into data-only visuals preparation modules.
+The original p5 and embedded scheduling/decay policies stay explicit. The
+versioned borrowed frame view feeds the unchanged host-worker payload; it is
+not an async lease. See the [WH-03a delivery](../audits/wormhole-wh03a-frame-preparation.md).
+Canonical time is WH-03b; GPU session/host integration remains WH-04 onward.
+
 Proposed by T01 on 2026-10-23. Partially delivered through T04 and T05a/b/c; the appendices state
 the accepted scope. Remaining proposals do not amend current governance by themselves.
 Integration owner: this chat; owners: visuals/config, automation, host composition and export.
@@ -251,3 +290,14 @@ Cycling Compatible then WebGL explicitly retries an unavailable/lost context. Ex
 are unchanged. Browser A/B tolerances and retained evidence are in the
 [T05b audit](../audits/xr-shared-backend-validation.md). Encoded-video and physical Quest parity
 remain unmeasured; worker-v2 exact-frame capability is not enabled by this delivery.
+
+
+## WH-04 MVP session integration (2026-11-08)
+
+The existing MVP host now uses the shared GPU material in its Offscreen worker.
+WormholeHostRenderSession consumes resolved frames and owns rendering resources;
+the host retains control/semantic/director resolution. The deferred broker takes
+an owned snapshot before leaving draw, uses the common preview identity and binds
+PostFX/foreground to the completed image. The legacy embedded context and XR
+Three adapters remain. Dashboard composition and exact product exports follow
+WH-05/06. See the [WH-04 evidence and limits](../audits/wormhole-wh04-mvp-gpu-session.md).

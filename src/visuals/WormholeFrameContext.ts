@@ -1,19 +1,23 @@
 import type { CanvasVisualPresentation, GrainMaterialBoostKey, VisualAnalysisSnapshot } from '../types/CanvasVisualSource';
 import type { WormholeContextSeed } from '../types/WormholeContext';
-import type { MotifChoreographyFrame, PerformanceAutomationPlan, VisualChoreographyPlan, VisualTuningConfig } from '../types';
+import type { PerformanceAutomationPoint, PerformanceAutomationPlan, VisualChoreographyPlan, VisualTuningConfig } from '../types';
 import { createEmptyTrackAnalysis } from '../analyzer/normalizeAnalysisResult';
-import { cloneDefaultVisualTuning, applyTuningMorph, writeModulationBus, normalizeVisualTuningConfig } from '../config/visualTuning';
+import { cloneDefaultVisualTuning, normalizeVisualTuningConfig } from '../config/visualTuning';
 import { resolveMetaTuning } from '../config/resolveMetaTuning';
 import { defaultAdvancedBoosts, resolveAdvancedTuningValue } from '../config/metaTuningBoost';
 import { DEFAULT_WORMHOLE_WALL, WORMHOLE_WALL_GAIN_FIELDS, type WormholeWallPresentation } from '../types/WormholeWallPresentation';
 import { applyMvpWormholePreset } from '../automation/applyMvpWormholePreset';
-import { findActiveAutomationPoint } from '../automation/performanceAutomationRuntime';
+import { findActiveAutomationPoint, isAutomaticCuePoint } from '../automation/performanceAutomationRuntime';
+import { applyMorphScale } from '../automation/morphScale';
+import { AutomationTuningTimeline } from '../automation/AutomationTuningTimeline';
 import { WormholeSpiralAutomation } from '../automation/WormholeSpiralAutomation';
-import { buildNarrative, generateIntents, processChoreography, resolveSemanticState, SemanticResolver, SemanticRuntimeAdapter } from '../semantics';
+import { buildNarrative, generateIntents, processChoreography, MotifRuntimeAdapter, SemanticResolver, SemanticRuntimeAdapter } from '../semantics';
+import { VisualFramePreparation, publishAnalysisFrame, prepareFrameSignals } from './VisualFramePreparation';
 import { motifTransitionId, semanticScoreTransitionId } from './VisualTransitionIdentity';
 import { CosmicWormholeIdentity, type WormholeRenderState } from './CosmicWormholeIdentity';
 import { VisualDirectorFSM } from './VisualDirectorFSM';
-import { BEAT_DECAY_PER_FRAME, CUE_DECAY_PER_FRAME, DENSE_IMPACT_DECAY_PER_FRAME, transientDecayAfter } from './transientDecay';
+import { DEFAULT_MUSIC_DISPLAY, normalizeMusicDisplay, type MusicDisplaySettings } from '../types/MusicDisplay';
+import { VisualTransientSampler, advancePlaybackFade } from './transientDecay';
 
 function emptyState(): WormholeRenderState {
     return {
@@ -35,7 +39,7 @@ const GRAIN_MATERIAL_BOOST_KEYS: readonly GrainMaterialBoostKey[] = ['wormholeNe
 
 /** One simulation owner, independent of canvas, cadence, asset IO and host globals.
  * The host passes unboosted controls, an explicit policy and already resolved preset assets.
- * This preserves preview history behavior; it is not yet an exact-frame sampler (T05c).
+ * Preview keeps its seek/snap policy; the exact adapter supplies canonical replay ticks.
  */
 export class WormholeFrameContext {
     state!: WormholeRenderState;
@@ -47,22 +51,33 @@ export class WormholeFrameContext {
     private spiralDirection: CanvasVisualPresentation['spiralDirection'] = 'auto';
     private cosmos: NonNullable<CanvasVisualPresentation['cosmos']> = {};
     private wall: WormholeWallPresentation | null = null;
+    private musicDisplay: Readonly<MusicDisplaySettings> = DEFAULT_MUSIC_DISPLAY;
     private readonly wallPresetGates=new Map<string,boolean>();
-    private denseEvents: { time: number }[] = [];
+    private transientSampler = new VisualTransientSampler();
     activePreset = '';
     private director = new VisualDirectorFSM();
     private resolver = new SemanticResolver();
     private semanticBase = cloneDefaultVisualTuning();
     private semantic = new SemanticRuntimeAdapter(this.resolver, () => this.semanticBase);
     private choreography: VisualChoreographyPlan | null = null;
-    private lastMotif: MotifChoreographyFrame | null = null;
+    private motifRuntime = new MotifRuntimeAdapter();
+    private framePreparation!: VisualFramePreparation;
     private plan: PerformanceAutomationPlan | null = null;
     private analysis: VisualAnalysisSnapshot | null = null;
+    private resolvedPlan = false;
     /** Borrowed immutable host publication; asset data is copied separately at preparation. */
     get performancePlan(): PerformanceAutomationPlan | null { return this.plan; }
     private presets = new Map<string, unknown>();
-    private lastPointId: string | null = null;
+    private finiteRevisionApplied = -1;
+    private lastPoint: PerformanceAutomationPoint | null = null;
     private readonly boosted = cloneDefaultVisualTuning();
+    private readonly frameSemanticBase = () => this.semanticBase;
+    private readonly resolveFrameTuning = (raw: VisualTuningConfig) => {
+        this.resolveTuning(raw, this.boosted);
+        if (this.spiralDirection !== 'auto') this.boosted.wormholeSpiralDirection = this.spiralDirection === 'left' ? -1 : 1;
+        return this.boosted;
+    };
+    private readonly finiteAutomation = new AutomationTuningTimeline();
     private readonly spiralAutomation = new WormholeSpiralAutomation();
     private readonly spiralPreset = (name: string) => this.presets.get(name);
     private readonly resolveSpiralTuning = (raw: typeof this.boosted, out: typeof this.boosted) => this.resolveTuning(raw, out);
@@ -79,18 +94,21 @@ export class WormholeFrameContext {
     /** Analysis is a borrowed immutable publication; live frame/features are copied before mutation. */
     prepare(analysis: VisualAnalysisSnapshot | null): void {
         this.analysis = analysis;
-        this.spiralAutomation.invalidate();
+        this.spiralAutomation.invalidate(); this.finiteAutomation.invalidate();
         this.state = emptyState();
         if (analysis) Object.assign(this.state, analysis);
         this.identity = new CosmicWormholeIdentity(this.state);
+        this.identity.setMusicDisplay?.(this.musicDisplay);
         if(this.cosmos.sky!==undefined)this.identity.setSkyboxEnabled(this.cosmos.sky>0);
         this.director = new VisualDirectorFSM();
         this.resolver = new SemanticResolver();
         this.resolver.setPlan(analysis?.trackAnalysis.externalVisualScorePlan ?? null);
         this.semanticBase = { ...this.rawTuning };
         this.semantic = new SemanticRuntimeAdapter(this.resolver, () => this.semanticBase);
-        this.plan = null; this.presets.clear(); this.wallPresetGates.clear(); this.lastPointId = null; this.lastMotif = null;
-        this.denseEvents = this.state.events.filter(event => event.type === 2);
+        this.plan = null; this.presets.clear(); this.wallPresetGates.clear(); this.lastPoint = null;
+        this.resolvedPlan = false;
+        this.motifRuntime = new MotifRuntimeAdapter(); this.framePreparation = new VisualFramePreparation();
+        this.transientSampler = new VisualTransientSampler();
         this.choreography = analysis && this.policy.semanticResolver
             ? processChoreography(generateIntents(buildNarrative(analysis.trackAnalysis)), analysis.trackAnalysis) : null;
         Object.assign(this.state.targetTuning, this.rawTuning);
@@ -102,25 +120,30 @@ export class WormholeFrameContext {
      * never refetch or regenerate a plan while sampling. Presentation controls survive rewind.
      */
     rewind(): void {
-        const plan = this.plan, assets = new Map(this.presets);
+        const plan = this.plan, assets = new Map(this.presets), resolved = this.resolvedPlan;
         this.prepare(this.analysis);
-        if(plan)this.preparePlan(plan,assets);
+        if(plan)this.preparePlan(plan,assets,resolved);
         else this.presets=assets;
     }
 
     /** Publish all required assets together, only after the adapter's preparation revision check. */
-    preparePlan(plan: PerformanceAutomationPlan, assets: ReadonlyMap<string, unknown>): void {
+    preparePlan(plan: PerformanceAutomationPlan, assets: ReadonlyMap<string, unknown>, alreadyResolved = false): void {
         const presets = new Map<string, unknown>();
         for (const name of new Set(plan.points.map(point => point.preset))) {
             const asset = assets.get(name);
             if (!asset || typeof asset !== 'object') throw new Error(`Missing Wormhole preset: ${name}`);
             presets.set(name, JSON.parse(JSON.stringify(asset)));
         }
-        this.plan = plan;
+        // Same default scale projection as dashboard/MVP; keep the borrowed publication untouched.
+        // Untyped/protected plans retain their exact legacy path.
+        this.resolvedPlan = alreadyResolved;
+        this.plan = !alreadyResolved && plan.points.length > 0 && plan.points.every(isAutomaticCuePoint) ? applyMorphScale(plan, 1, { durationSec: this.analysis?.duration }) : plan;
         this.presets = presets;
         this.wallPresetGates.clear();
         for(const [name,asset] of presets)this.wallPresetGates.set(name,normalizeVisualTuningConfig(asset,this.rawTuning).wormholeOpticsEnabled>=.5);
-        this.spiralAutomation.invalidate();
+        this.spiralAutomation.invalidate(); this.finiteAutomation.invalidate();
+        this.finiteAutomation.configure(this.plan, this.spiralPreset, 0, this.resolveSpiralTuning, this.rawTuning);
+        this.spiralAutomation.configure(this.plan, this.spiralPreset, 0, this.resolveSpiralTuning, this.rawTuning);
     }
 
     private resolveTuning(raw: VisualTuningConfig, out: VisualTuningConfig): VisualTuningConfig {
@@ -151,62 +174,63 @@ export class WormholeFrameContext {
     step(time: number, playing: boolean, dt: number, previous: number | null, jump: boolean, snap: boolean): void {
         const state = this.state;
         state.currentTime = time;
-        state.playbackFade = playing ? Math.min(1, state.playbackFade + dt) : state.playbackFade;
+        state.playbackFade = advancePlaybackFade(state.playbackFade, playing, jump || previous === null ? 0 : dt);
         if (jump && time < (previous ?? 0)) {
-            state.targetTuning = { ...this.rawTuning }; this.lastPointId = null; this.lastMotif = null;
+            state.targetTuning = { ...this.rawTuning }; this.semanticBase = { ...this.rawTuning }; this.lastPoint = null;
         }
+        this.finiteAutomation.configure(this.plan, this.spiralPreset, 0, this.resolveSpiralTuning, this.rawTuning);
         const point = findActiveAutomationPoint(this.plan, time);
         if(this.wall)this.identity.setWallEnabled(this.wall.mode==='on'||(this.wall.mode==='preset'
             &&(point?this.wallPresetGates.get(point.preset)??false:this.rawTuning.wormholeOpticsEnabled>=.5)));
-        if (point && point.id !== this.lastPointId) {
+        if (point && (point !== this.lastPoint || this.finiteRevisionApplied !== this.finiteAutomation.revision)) {
+            if (this.policy.semanticResolver || this.policy.semanticChoreography) Object.assign(state.targetTuning, this.semanticBase);
             applyMvpWormholePreset(state.targetTuning, this.presets.get(point.preset), point);
-            this.semanticBase = { ...state.targetTuning }; this.lastPointId = point.id; this.lastMotif = null;
+            this.finiteAutomation.applyCanonicalTarget(point, state.targetTuning);
+            this.finiteRevisionApplied = this.finiteAutomation.revision;
+            this.semanticBase = { ...state.targetTuning }; this.lastPoint = point;
         }
         let semanticId: string | null = null;
+        this.semantic.restoreBaseTuning(state.targetTuning);
         if (this.policy.semanticChoreography && this.resolver.hasPlan()) {
+            this.motifRuntime.clear(state.targetTuning, this.semanticBase);
             semanticId = semanticScoreTransitionId(this.semantic.update(time, state.targetTuning));
         } else if (this.choreography) {
-            const index = lastIndexAt(this.choreography.frames, time);
-            const motif = this.choreography.frames[index] ?? null;
-            if (motif !== this.lastMotif) {
-                Object.assign(state.targetTuning, resolveSemanticState(motif, 'cosmic-wormhole', { 'cosmic-wormhole': this.semanticBase }));
-                this.lastMotif = motif;
-            }
+            const motif = this.motifRuntime.update(this.choreography, time, this.semanticBase, state.targetTuning);
             semanticId = motifTransitionId(motif);
-        }
+        } else this.motifRuntime.clear(state.targetTuning, this.semanticBase);
         const automationId = point ? `automation:${point.id}` : '';
         state.activeVisualTransitionId = automationId && semanticId ? `${automationId}|${semanticId}` : automationId || semanticId || null;
-        this.resolveTuning(state.targetTuning, this.boosted);
-        if (this.spiralDirection !== 'auto') this.boosted.wormholeSpiralDirection = this.spiralDirection === 'left' ? -1 : 1;
-        // A player's Line stroke / Visual character change is a direct control, not a musical morph.
-        if (snap) Object.assign(state.visualTuning, this.boosted);
-        else applyTuningMorph(state.visualTuning, this.boosted, this.boosted.transitionSpeed, dt);
-        if (this.spiralDirection === 'auto') {
+        const projectSemantic = this.policy.semanticChoreography && this.resolver.hasPlan() || !!this.choreography?.score;
+        const morphTarget = this.framePreparation.beginTuning(state.visualTuning, state.targetTuning,
+            projectSemantic ? this.frameSemanticBase : null, this.resolveFrameTuning, dt, snap);
+        this.finiteAutomation.apply(time, state.visualTuning, morphTarget);
+        if (this.spiralDirection === 'auto' || point?.cuePlacement) {
             this.spiralAutomation.configure(this.plan, this.spiralPreset, 0, this.resolveSpiralTuning, this.rawTuning);
-            this.spiralAutomation.apply(time, state.visualTuning);
-            state.spiralTransitionAnchor = this.spiralAutomation.transitionAnchor;
+            this.spiralAutomation.apply(time, state.visualTuning, morphTarget);
+            state.spiralTransitionAnchor = this.spiralDirection === 'auto' ? this.spiralAutomation.transitionAnchor : null;
         } else state.spiralTransitionAnchor = null;
+        if (this.spiralDirection !== 'auto' && point?.cuePlacement) state.visualTuning.wormholeSpiralDirection = this.spiralDirection === 'left' ? -1 : 1;
+        this.framePreparation.finishTuning(state.visualTuning);
         const index = Math.max(0, Math.floor(time * state.sampleRate / state.hopSize));
         // Copy before the director mutates its live frame; published analysis remains immutable.
-        if (state.frames[index]) Object.assign(state.currentFrame, state.frames[index]);
-        if (state.trackAnalysis.features[index]) Object.assign(state.currentFeatures, state.trackAnalysis.features[index]);
-        const beat = state.events[lastIndexAt(state.events, time)];
-        const dense = this.denseEvents[lastIndexAt(this.denseEvents, time)];
-        const cue = state.trackAnalysis.cues[lastIndexAt(state.trackAnalysis.cues, time)];
-        state.beatDecay = beat ? transientDecayAfter(BEAT_DECAY_PER_FRAME, time - beat.time) : 0;
-        state.denseImpactFlash = dense ? transientDecayAfter(DENSE_IMPACT_DECAY_PER_FRAME, time - dense.time) : 0;
-        const cueDecay = cue ? cue.intensity * transientDecayAfter(CUE_DECAY_PER_FRAME, time - cue.time) : 0;
-        writeModulationBus(state.modulation, state.currentFrame, state.currentFeatures, state.beatDecay, cueDecay, state.visualTuning);
-        const future = state.frames[Math.floor((time + state.visualTuning.dropAnticipation) * state.sampleRate / state.hopSize)];
-        state.directorOutput = this.director.update(time, state.currentFrame, state.currentFeatures,
-            state.trackAnalysis.buildupConfidence[index] ?? 0, state.trackAnalysis.spectralPivot[index] ?? 0,
-            state.visualTuning, state.modulation, state.visualTuning.dropAnticipation > 0 ? future : undefined);
+        publishAnalysisFrame(state, index, 'embedded');
+        const transients = this.transientSampler.sample(state.events, state.trackAnalysis.cues, time);
+        state.beatDecay = transients.beat;
+        state.denseImpactFlash = transients.dense;
+        const cueDecay = transients.cue;
+        state.directorOutput = prepareFrameSignals(state, this.director, time, cueDecay, 'embedded', playing);
         if (jump) this.identity.syncPosition(time);
         this.activePreset = point?.preset ?? '';
     }
 
-    setPresentation(presentation: CanvasVisualPresentation): { tuningChanged: boolean; directionChanged: boolean } {
-        let tuningChanged = false, directionChanged = false;
+    setPresentation(presentation: CanvasVisualPresentation): { tuningChanged: boolean; directionChanged: boolean; displayChanged?: true } {
+        let tuningChanged = false, directionChanged = false, displayChanged = false;
+        if(presentation.musicDisplay!==undefined){
+            const next=normalizeMusicDisplay(presentation.musicDisplay);
+            if(JSON.stringify(next)!==JSON.stringify(this.musicDisplay)){
+                this.musicDisplay=next;this.identity.setMusicDisplay?.(next);displayChanged=true;
+            }
+        }
         if(presentation.wall){
             const next={...(this.wall??DEFAULT_WORMHOLE_WALL)},p=presentation.wall;
             if(p.mode==='off'||p.mode==='preset'||p.mode==='on')next.mode=p.mode;
@@ -240,20 +264,14 @@ export class WormholeFrameContext {
             const value = Math.min(1, Math.max(0, stroke));
             if (value !== this.boosts.lineWeight) { this.boosts.lineWeight = value; tuningChanged = true; }
         }
-        if (tuningChanged) this.spiralAutomation.invalidate();
+        if (tuningChanged) { this.spiralAutomation.invalidate(); this.finiteAutomation.invalidate(); }
         if(this.cosmos.sky!==undefined)this.identity.setSkyboxEnabled(this.cosmos.sky>0);
-        return { tuningChanged, directionChanged };
+        return { tuningChanged, directionChanged, ...(displayChanged?{displayChanged:true as const}:{}) };
     }
 
     dispose(): void {
         this.plan = null;
         this.presets.clear();
-        this.spiralAutomation.invalidate();
+        this.spiralAutomation.invalidate(); this.finiteAutomation.invalidate();
     }
-}
-
-function lastIndexAt(entries: readonly { time: number }[], time: number): number {
-    let lo = 0, hi = entries.length;
-    while (lo < hi) { const mid = (lo + hi) >>> 1; if (entries[mid].time <= time) lo = mid + 1; else hi = mid; }
-    return lo - 1;
 }

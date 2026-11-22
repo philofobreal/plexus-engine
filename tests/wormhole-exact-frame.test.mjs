@@ -84,7 +84,7 @@ function workerHarness() {
         constructor() { instances.push(this); this.canvas = { transferToImageBitmap: bitmap }; this.focalPoint = { x: .1, y: .2 };
             this.materialFrame = { count: 1, data: new Float32Array(24).fill(.3) }; this.lineFrame = { count: 1, data: new Float32Array(9).fill(.5) }; }
         async prepare() {} setPresentation() {} dispose() {}
-        renderExact(time) { this.spatialFrame = { time }; this.time = time; }
+        renderRequestedFrame(i, fps) { const time = i / fps; this.spatialFrame = { time }; this.time = time; }
     }
     createLoader({ './WormholeCanvasSource': { WormholeCanvasSource: Source } }, { self: scope, performance: { now: () => 0 } })('visuals/wormholeRender.worker.ts');
     return { messages, instances, send: m => scope.onmessage({ data: m }) };
@@ -158,7 +158,7 @@ test('real identity exact replay agrees after 24/36/60 Hz histories, backward se
 test('local exact fallback owns immutable companions and closes delayed or superseded bitmap results', async () => {
     let resolveBitmap;
     class Source { constructor() { this.canvas = {}; this.focalPoint = { x: .1, y: .2 }; this.spatialFrame = { time: 0 }; }
-        async prepare() {} renderExact(t) { this.spatialFrame.time = t;
+        async prepare() {} renderRequestedFrame(i, fps) { this.spatialFrame.time = i / fps;
             this.materialFrame = { count: 1, data: new Float32Array(48).fill(.5) };
             this.lineFrame = { count: 1, data: new Float32Array(27).fill(.2) }; } setPresentation() {} dispose() {} }
     const load = createLoader({ './WormholeCanvasSource': { WormholeCanvasSource: Source } },
@@ -186,4 +186,15 @@ test('exact preparation has a deadline after negotiation and clears timers on re
   if(action==='prepare-error')q.send({type:'prepare-error',generation:1,message:'failed'});else if(action==='messageerror')q.worker.onmessageerror({});else q.source.dispose();
   await failed;assert.equal(timers.size,0,action);q.source.dispose();
  }
+});
+
+
+test('exact preparation projects acoustic evidence while keeping the host publication unchanged', async () => {
+    const h = proxy(), evidence = { records: [1, 2, 3] };
+    const analysis = { duration: 10, frames: [], events: [], trackAnalysis: { features: [], musicActivity: evidence } };
+    const p = h.source.prepare(analysis), received = h.worker.posted.at(-1).m.analysis;
+    assert.equal('musicActivity' in received.trackAnalysis, false);
+    assert.equal(received.trackAnalysis.features, analysis.trackAnalysis.features); assert.equal(analysis.trackAnalysis.musicActivity, evidence);
+    h.send({ type: 'capabilities', protocol: 2, contextId: 'job', sampler: 'fixed-song-60-v1' });
+    h.send({ type: 'prepared', generation: 1 }); await p; h.source.dispose();
 });

@@ -1,3 +1,5 @@
+import type { PerformanceAutomationPlan, TrackStructureInterpretation } from '../types';
+import type { RhythmChartDiagnostics } from '../gameplay/RhythmChartDiagnostics';
 // The in-game menu as pure data (ADR-009 Addendum O): screens, their layout on the VR panel canvas,
 // and what activating an item does. No Three.js, no DOM. The VR panel (`scene/XrMenuPanel`) draws
 // and hit-tests this layout; the desktop command drawer renders the same settings description
@@ -56,6 +58,8 @@ export interface XrMenuContext {
     readonly input?: 'vr' | 'desktop';
     /** Opt-in performance line (`?xrDiagnostics=1`), shown on the main and pause screens. */
     readonly diagnostics?: string;
+    /** Cached offline chart accounting, available without playing the background. */
+    readonly chartDiagnostics?: string;
     /** Outcome of the last Copy button (e.g. "Settings copied."), shown on the Settings hint line. */
     readonly notice?: string;
 }
@@ -109,11 +113,11 @@ export interface XrMenuLayout {
 }
 
 /** VR panel canvas in pixels; the panel keeps this aspect ratio. */
-export const MENU_CANVAS = { width: 1024, height: 704 } as const;
+export const MENU_CANVAS = { width: 1280, height: 900 } as const;
 const MARGIN = 40;
-const BUTTON_W = 440;
-const BUTTON_H = 64;
-const BUTTON_GAP = 14;
+const BUTTON_W = 520;
+const BUTTON_H = 72;
+const BUTTON_GAP = 18;
 const ROW_H = 66;
 /** Settings rows shrink (never below this) so a long tab still ends above the hint line. */
 const MIN_ROW_H = 52;
@@ -220,14 +224,15 @@ export function menuLayout(state: XrMenuState, context: XrMenuContext): XrMenuLa
     const center = MENU_CANVAS.width / 2;
     const footerY = MENU_CANVAS.height - MARGIN - 8;
     if (state.screen === 'settings') {
-        texts.push(text('SETTINGS', MARGIN, 58, 34, 'title'));
-        texts.push(text(context.busy ? context.status || 'Updating...' : context.trackTitle, MENU_CANVAS.width - MARGIN, 58, 20, 'muted', 'right'));
+        texts.push({ ...text('SETTINGS', MARGIN, 58, 34, 'title'), width: 260 });
+        texts.push({ ...text(context.busy ? context.status || 'Updating...' : context.trackTitle,
+            MENU_CANVAS.width - MARGIN, 58, 20, 'muted', 'right'), width: MENU_CANVAS.width - 2 * MARGIN - 292 });
         const tabs = XR_SETTING_SECTIONS, tabW = (MENU_CANVAS.width - 2 * MARGIN - (tabs.length - 1) * OPTION_GAP) / tabs.length;
         const tabHint = context.input === 'desktop' ? 'Left / right arrow keys also switch tabs.' : 'Thumbstick left / right also switches tabs.';
         tabs.forEach((section, i) => items.push(item(`tab:${section.id}`, 'tab', section.title, MARGIN + i * (tabW + OPTION_GAP), 92, tabW, 56,
             { selected: section.id === state.tab, hint: tabHint })));
-        // Eight-row player-facing tabs retain 38 px controls and clear the two-line hint.
-        const rows = settingRows(context.settings, state.tab, 156);
+        // Nine-row categories keep their full 52 px controls without displacing the hint/footer.
+        const rows = settingRows(context.settings, state.tab, 164);
         items.push(...rows.items); texts.push(...rows.texts);
         const barY = MENU_CANVAS.height - 24 - 56;
         items.push(item('action:back', 'button', 'Back', MARGIN, barY, BACK_W, 56));
@@ -243,8 +248,8 @@ export function menuLayout(state: XrMenuState, context: XrMenuContext): XrMenuLa
         // Copy buttons (one click each): every setting as text, or the diagnostics line.
         const copyRight = MENU_CANVAS.width - MARGIN;
         items.push(item('action:copy-diagnostics', 'button', 'Copy diagnostics', copyRight - COPY_DIAGNOSTICS_W, barY, COPY_DIAGNOSTICS_W, 56,
-            { disabled: !context.diagnostics, hint: context.diagnostics
-                ? 'Copies the diagnostics line and every setting to the clipboard.'
+            { disabled: !context.diagnostics && !context.chartDiagnostics, hint: context.diagnostics || context.chartDiagnostics
+                ? 'Copies chart decisions, available performance diagnostics and every setting.'
                 : 'No diagnostics yet: switch on System > Diagnostics and play for two seconds.' }));
         items.push(item('action:copy-settings', 'button', 'Copy settings', copyRight - COPY_DIAGNOSTICS_W - OPTION_GAP - COPY_SETTINGS_W, barY,
             COPY_SETTINGS_W, 56, { hint: 'Copies every setting of the menu to the clipboard as text.' }));
@@ -263,7 +268,7 @@ export function menuLayout(state: XrMenuState, context: XrMenuContext): XrMenuLa
         const points = String(Math.round(r.score)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
         texts.push(text(`${points} pts  -  max combo ${r.maxCombo}  -  ${r.hits} hits, ${r.misses} misses`, center, 312, 22, 'body', 'center'));
         if (r.sections) texts.push(text(`${r.flawlessSections} / ${r.sections} sections flawless`, center, 344, 22, 'body', 'center'));
-        items.push(...buttonStack(388, withExit(context, [['action:restart', 'Play again', { primary: true }], ['action:settings', 'Settings', {}]])));
+        items.push(...buttonStack(420, withExit(context, [['action:restart', 'Play again', { primary: true }], ['action:settings', 'Settings', {}]])));
         return { items, texts };
     }
     const paused = state.screen === 'pause';
@@ -271,11 +276,12 @@ export function menuLayout(state: XrMenuState, context: XrMenuContext): XrMenuLa
     texts.push(text(context.trackTitle || 'No track loaded', center, 122, 24, 'body', 'center'));
     texts.push(text(context.busy ? context.status || 'Updating choreography...' : settingSummary(context.settings), center, 160, 20, 'muted', 'center'));
     const ready = context.canStart && !context.busy;
-    items.push(...buttonStack(204, withExit(context, paused
+    items.push(...buttonStack(236, withExit(context, paused
         ? [['action:resume', 'Resume', { primary: true }], ['action:restart', 'Restart', {}], ['action:settings', 'Settings', {}]]
         : [['action:start', 'Start', { primary: true, disabled: !ready }], ['action:settings', 'Settings', {}]])));
     // Below the four-button stack, above the footer hint.
-    if (context.diagnostics) texts.push(text(context.diagnostics, center, 586, 17, 'muted', 'center', 2));
+    if (context.chartDiagnostics) texts.push(text(context.chartDiagnostics, center, MENU_CANVAS.height - 224, 20, 'muted', 'center', 2));
+    if (context.diagnostics) texts.push(text(context.diagnostics, center, MENU_CANVAS.height - 166, 17, 'muted', 'center', 2));
     texts.push(text(context.input === 'desktop'
         ? 'Mouse or arrow keys + Enter to choose. Esc: back / resume. Space: play / pause.'
         : 'Point with a controller, pull the trigger to choose. Grip: pause / back.', center, footerY, 20, 'muted', 'center'));
@@ -411,8 +417,25 @@ function resetArmed(state: XrMenuState): boolean {
 }
 
 /** The diagnostics line followed by the full settings report: one paste says what was measured under which setup. */
-export function diagnosticsReport(summary: string, settings: XrSettings, trackTitle = ''): string {
-    return `Plexus XR diagnostics\n${summary}\n\n${settingsReport(settings, trackTitle)}`;
+export function diagnosticsReport(summary: string, settings: XrSettings, trackTitle = '', chart?: RhythmChartDiagnostics, structure?: TrackStructureInterpretation, alignment?: PerformanceAutomationPlan['cueAlignmentReport']): string {
+    const selection = chart ? `\nChart selection (v${chart.version}, accepted BeatEvents (including FX transients))\n` +
+        `${chart.retainedEvents}/${chart.sourceEvents} events retained; ${chart.notes} notes; left ${chart.hands.left}, right ${chart.hands.right}.\n` +
+        `${chart.skippedEvents} events skipped; ${chart.revoicedNotes} notes revoiced.\n` +
+        `${Object.entries(chart.rejected).map(([reason, count]) => `${reason}: ${count}`).join('; ')}\n` +
+        `First actual rejection reason per source event; intensity is not confidence.\nChart JSON: ${JSON.stringify(chart)}\n` : '';
+    const form = structure ? `\nMeasured structure v${structure.version}: ${structure.changedSections}/${structure.decisions.length} labels updated.\n` +
+        `Original boundaries and accepted event times retained. Spectral shares are not instrument identity.\n` +
+        `Structure JSON: ${JSON.stringify(structure)}\n` : '';
+    const placement = alignment ? `
+Automation: ${alignment.publishedPoints}/${alignment.proposedPoints} cue placements.
+` +
+        `Manual/legacy cue times are morph starts, not target-arrival deadlines; eligible automatic preset bases arrive at cues.
+Automation JSON: ${JSON.stringify(alignment)}
+` : '';
+    return `Plexus XR diagnostics
+${summary}${selection}${form}${placement}
+
+${settingsReport(settings, trackTitle)}`;
 }
 
 /** Thumbstick tab switching on the Settings screen (wraps around). */

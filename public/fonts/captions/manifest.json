@@ -1,0 +1,117 @@
+{
+  "googleFontsRevision": "fa826bb2a3e26df8c1bee99351fc0d039aeed7d2",
+  "faces": [
+    {
+      "file": "inter-medium.woff2",
+      "sha256": "a191ef1dfeab502c81d7ce63983e4e3ed0921462b6da3782fec3bf37da01075c",
+      "source": "ofl/inter/Inter[opsz,wght].ttf",
+      "sourceSha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
+    },
+    {
+      "file": "inter-bold.woff2",
+      "sha256": "1760a6a8ab4ccf9c3fa01e32b4ad0c4c11c1d3d2fd5e35f0192bd716145f9391",
+      "source": "ofl/inter/Inter[opsz,wght].ttf",
+      "sourceSha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
+    },
+    {
+      "file": "inter-italic.woff2",
+      "sha256": "cdc06cb3d3115829cc3ef9ad02f2b0e4a6d48bc522ba3c92698bfe091699e066",
+      "source": "ofl/inter/Inter-Italic[opsz,wght].ttf",
+      "sourceSha256": "acd98e64795781b2058f07b18475e0ecee2a0fe2b42a49e2f9e37d0d6bf66ce6"
+    },
+    {
+      "file": "barlowsemicondensed-medium.woff2",
+      "sha256": "b3140137bdb5c6d242c9233defbe32ecd588df1595451fe2b6b7ab8366bfacad",
+      "source": "ofl/barlowsemicondensed/BarlowSemiCondensed-Medium.ttf",
+      "sourceSha256": "4998b693a190b76f2b11315844345a8546c1e2e6a320905507a9eed04edf8b48"
+    },
+    {
+      "file": "barlowsemicondensed-bold.woff2",
+      "sha256": "591f53828b407f52a25fadc4856eee9755af42ef3e627d2cb65c06e148d355a6",
+      "source": "ofl/barlowsemicondensed/BarlowSemiCondensed-Bold.ttf",
+      "sourceSha256": "5bd6757e459a110da81b44532f0f43058e2dab2401688abca84f2fdbde193cbb"
+    },
+    {
+      "file": "barlowsemicondensed-italic.woff2",
+      "sha256": "4f47133305352d3e56c8dc3bf5772a97010b07772a68c8fa21cda3983e33b235",
+      "source": "ofl/barlowsemicondensed/BarlowSemiCondensed-MediumItalic.ttf",
+      "sourceSha256": "cd6f53bf873fd5501b2582805d0bf1a9b46aca40f4cf8e01c6186f51881c1d9a"
+    },
+    {
+      "file": "exo2-medium.woff2",
+      "sha256": "42a8ec57f403a5d4cb9dcfd90f26c8345f4af0fba9aa92c4204bb2549733ba4f",
+      "source": "ofl/exo2/Exo2[wght].ttf",
+      "sourceSha256": "205a448676a2586f9c57c25f3d5c58ca8db7e6cf5edf7506783a010c6fe2bfb5"
+    },
+    {
+      "file": "exo2-bold.woff2",
+      "sha256": "167183a0391c10b3e6985ddbf29a0d18c24709c469aed9d99083682d066af7bd",
+      "source": "ofl/exo2/Exo2[wght].ttf",
+      "sourceSha256": "205a448676a2586f9c57c25f3d5c58ca8db7e6cf5edf7506783a010c6fe2bfb5"
+    },
+    {
+      "file": "exo2-italic.woff2",
+      "sha256": "13e5709d359a717c404833660cd1a57e5308757b14f711f272ddb612407ec71f",
+      "source": "ofl/exo2/Exo2-Italic[wght].ttf",
+      "sourceSha256": "bad568cea9ed23d6ae4aea41ad3f7747752952aabdd85d7f01474af392a21b32"
+    },
+    {
+      "file": "chakrapetch-medium.woff2",
+      "sha256": "502fa1c2cf801325001cda84129f96198b9ebc1484468a09a3d9ec1ddd8a68d1",
+      "source": "ofl/chakrapetch/ChakraPetch-Medium.ttf",
+      "sourceSha256": "d480f4f97405fac3600652e2e14fd0b14339031c0af4da11582994878f04d919"
+    },
+    {
+      "file": "chakrapetch-bold.woff2",
+      "sha256": "e78de3a35d93cd581e2ec6b4a8997f3e62874b10f5f445ca4b1dde1f8a7561ab",
+      "source": "ofl/chakrapetch/ChakraPetch-Bold.ttf",
+      "sourceSha256": "65fbf76d95651697275e19db4d717c0e95a789ddd3476478b05292104db278a0"
+    },
+    {
+      "file": "chakrapetch-italic.woff2",
+      "sha256": "a6f93b416d4fee0f24fe52e933e4550e7d8bda2616252866d1521655848e95b5",
+      "source": "ofl/chakrapetch/ChakraPetch-MediumItalic.ttf",
+      "sourceSha256": "3a9185b6735897aeb38fdd132aae761a9092001c7615ac9e2238131bf9b099ed"
+    },
+    {
+      "file": "ibmplexmono-medium.woff2",
+      "sha256": "1bb84772a76f639f807ca01454f6e04bc00334f1653a08b0ea819fc9ea961242",
+      "source": "ofl/ibmplexmono/IBMPlexMono-Medium.ttf",
+      "sourceSha256": "a9b4c49bb299e05b5f6c481e7fb5e78943d2793249a0c8874ab574a2d1ea6755"
+    },
+    {
+      "file": "ibmplexmono-bold.woff2",
+      "sha256": "48e396fab9ce7a65ac4b3cb684ca3936015bb821ced0c08342e50fc8120b9f48",
+      "source": "ofl/ibmplexmono/IBMPlexMono-Bold.ttf",
+      "sourceSha256": "ac27abd6450a64dd94467580a02fe6235156d5b92f2926ebbc8e7489df64e0be"
+    },
+    {
+      "file": "ibmplexmono-italic.woff2",
+      "sha256": "40ce5a9838452f77aba8374090f035bfeffdd202bc6b19a78185e5a10bb98bf1",
+      "source": "ofl/ibmplexmono/IBMPlexMono-MediumItalic.ttf",
+      "sourceSha256": "de6e0f805a15a2a1538be5d1074741298a07ffcba6fa1f4cd93983ff73155a7d"
+    }
+  ],
+  "licenses": [
+    {
+      "file": "inter.OFL.txt",
+      "sha256": "5dd548d31a85f756e01d63e00d7faf1e324103ed3e9102fcbbabf2cc2db6dd39"
+    },
+    {
+      "file": "barlowsemicondensed.OFL.txt",
+      "sha256": "10b0e6bb43166a50fbe7cde2895bd7f703738a5da843acb5c97c95dc9ea26817"
+    },
+    {
+      "file": "exo2.OFL.txt",
+      "sha256": "41970aabe4fafb48410304c00fa10f29c03318f142b9928f332ecb15bb404b78"
+    },
+    {
+      "file": "chakrapetch.OFL.txt",
+      "sha256": "4a1d840eb0b2df8553804d844960a15773ca5af5d5c9803745307db8c617540b"
+    },
+    {
+      "file": "ibmplexmono.OFL.txt",
+      "sha256": "d741e57d5f865e294df801f96b7b5161a88b211df65887e4358d271c9fc5fb4f"
+    }
+  ]
+}

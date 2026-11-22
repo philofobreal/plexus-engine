@@ -6,6 +6,7 @@ import { tryResolveStylePack } from '../automation/styleTranslator';
 import { parseDramaturgyPlan, serializeDramaturgyPlan } from '../automation/dramaturgyTransfer';
 import { clampMorphScale, computeMaxMorphScale } from '../automation/morphScale';
 import { AutomationPlanViewCache } from '../automation/automationPlanView';
+import { AutomationTuningTimeline } from '../automation/AutomationTuningTimeline';
 import { WormholeSpiralAutomation } from '../automation/WormholeSpiralAutomation';
 import { wormholeMorphDurationFloor } from '../automation/morphFloor';
 import {
@@ -34,7 +35,8 @@ import { PlaybackController } from './controllers/PlaybackController';
 import { TuningController } from './controllers/TuningController';
 import { ExportController } from './controllers/ExportController';
 import { isSemanticTuningActive } from './semanticAutomationPolicy';
-import { applyAutomationMorphAuthority, findActiveAutomationPoint } from '../automation/performanceAutomationRuntime';
+import { applyAutomationMorphAuthority, automationMorphWindow, findActiveAutomationPoint } from '../automation/performanceAutomationRuntime';
+import { restoreSemanticBaseTuning } from './semanticPlanRuntime';
 import { shouldApplyVisualModePlanGeneration } from './visualModePlanRegeneration';
 import { setActiveVisualTransitionComponent } from '../state/visualTransitionState';
 import { requestVisualModeChange } from '../state/visualModeTransition';
@@ -45,19 +47,57 @@ interface VisualPresetManifest {
 
 interface VisualPresetLoadOptions {
     automationPointId?: string;
-    overrideMorph?: Pick<PerformanceAutomationPoint, 'intensity' | 'morphDurationSec' | 'morphCurve' | 'bendMirror' | 'spiralDirection'>;
+    automationPoint?: PerformanceAutomationPoint;
+    overrideMorph?: Pick<PerformanceAutomationPoint, 'intensity' | 'morphDurationSec' | 'morphCurve' | 'bendMirror' | 'spiralDirection' | 'cuePlacement'>;
 }
 
 const VIDEO_FILE_EXTENSION_RE = /\.(mp4|m4v|webm|ogv|ogg|mov|mkv)$/i;
 
 export class DashboardUI {
+    private readonly finiteAutomation = new AutomationTuningTimeline();
+    private frameAutomationPlan: PerformanceAutomationPlan | null = null;
+    private frameAutomationTime = NaN;
+    private finiteSeed: VisualTuningConfig | undefined;
+    private finiteAnalysis: unknown;
+    private finiteRevisionApplied = -1;
+    private lastTriggeredPointReference: PerformanceAutomationPoint | null = null;
+    private appliedAutomationPoint: PerformanceAutomationPoint | null = null;
     private readonly spiralAutomation = new WormholeSpiralAutomation();
     private readonly spiralPreset = (name: string) => State.preloadedPresets[name];
 
-    applyAutomatedSpiral(songTime: number, tuning: VisualTuningConfig) {
+    prepareAutomationFrame(): void {
+        const plan = this.getAutomationPlanView();
+        this.frameAutomationPlan = plan; this.frameAutomationTime = State.currentTime;
+        this.configureFiniteAutomation(plan);
+        const active = findActiveAutomationPoint(plan, State.currentTime);
+        if (active && active === this.appliedAutomationPoint && this.finiteRevisionApplied !== this.finiteAutomation.revision
+            && this.finiteAutomation.applyCanonicalTarget(active, State.targetTuning)) {
+            this.snapshotSemanticBase(); this.finiteRevisionApplied = this.finiteAutomation.revision;
+        }
+        this.triggerPerformanceAutomation(plan);
+    }
+    private configureFiniteAutomation(plan = this.getAutomationPlanView()): void {
+        if (this.finiteAnalysis !== State.trackAnalysis || !this.finiteSeed) {
+            this.finiteAnalysis = State.trackAnalysis;
+            const semanticActive = isSemanticTuningActive(featureFlags, this.semanticResolver.hasPlan(), State.visualChoreography !== null);
+            this.finiteSeed = { ...(semanticActive ? State.semanticBaseTuning ?? State.targetTuning : State.targetTuning) };
+        }
+        this.finiteAutomation.configure(plan, this.spiralPreset, 0, undefined, this.finiteSeed, false);
+    }
+    applyAutomatedTuning(time: number, out: VisualTuningConfig, target: VisualTuningConfig): boolean {
+        if (State.visualMode !== 'cosmic-wormhole') return false;
+        const plan = this.frameAutomationTime === time ? this.frameAutomationPlan : this.getAutomationPlanView();
+        if (findActiveAutomationPoint(plan, time) !== this.appliedAutomationPoint) return false;
+        if (this.frameAutomationTime !== time) this.configureFiniteAutomation(plan);
+        return this.finiteAutomation.apply(time, out, target);
+    }
+    applyAutomatedSpiral(songTime: number, tuning: VisualTuningConfig, resolvedBase?: VisualTuningConfig) {
         if (State.visualMode !== 'cosmic-wormhole') return null;
-        this.spiralAutomation.configure(this.getAutomationPlanView(), this.spiralPreset);
-        this.spiralAutomation.apply(songTime, tuning);
+        const plan = this.frameAutomationTime === songTime ? this.frameAutomationPlan : this.getAutomationPlanView();
+        const finite = plan?.points.some(p => p.cuePlacement);
+        if (finite && this.frameAutomationTime !== songTime) this.configureFiniteAutomation(plan);
+        this.spiralAutomation.configure(plan, this.spiralPreset, 0, undefined, finite ? this.finiteSeed : undefined);
+        this.spiralAutomation.apply(songTime, tuning, resolvedBase ?? State.targetTuning);
         return this.spiralAutomation.transitionAnchor;
     }
     private presetCache = new Map<string, unknown>();
@@ -362,6 +402,11 @@ export class DashboardUI {
         this.exportCtrl = new ExportController(
             {
                 exportResolution: this.els.exportResolution,
+                exportFps: document.getElementById('export-fps'),
+                exportPerformance: document.getElementById('export-performance'),
+                performanceStatus: document.getElementById('export-performance-status'),
+                copyExportBtn: document.getElementById('copy-export-diagnostics'),
+                diagnosticStatus: document.getElementById('export-diagnostic-status'),
                 exportAspect: this.els.exportAspect,
                 exportWatermark: document.getElementById('export-watermark')!,
                 exportVideoBtn: this.els.exportVideoBtn,
@@ -372,7 +417,11 @@ export class DashboardUI {
             {
                 onExportStart: (config) => { void this.startVideoExport(config); },
                 onExportStop: () => { this.currentExporter?.stopAndSave(); },
-                onExportCancel: () => { this.currentExporter?.cancelExport(); this.exportCtrl.resetExportUi(); },
+                onExportCancel: () => {
+                    this.currentExporter?.cancelExport();
+                    this.exportCtrl.setStopButtonDisabled(true);
+                    this.exportCtrl.setExportButtonText('Cancelling...');
+                },
             }
         );
     }
@@ -380,6 +429,7 @@ export class DashboardUI {
     // ─── File handling ────────────────────────────────────────────────────────
 
     private async handleFileSelected(file: File): Promise<void> {
+        if (State.visualMode === 'cosmic-wormhole') restoreSemanticBaseTuning(this.semanticResolver.hasPlan());
         this.engine.stop(true);
         State.automationMorphScale = 1;
         this.invalidateAutomationPlanView();
@@ -442,7 +492,9 @@ export class DashboardUI {
             this.exportP5Instance,
             this.exportCanvas!,
             this.engine,
-            State.videoBackplateActive ? this.videoElement : null
+            State.videoBackplateActive ? this.videoElement : null,
+            {onDiagnostic:report=>{if(this.currentExporter===exporter)this.exportCtrl.recordDiagnostic(report);},
+                onPerformance:report=>{if(this.currentExporter===exporter)this.exportCtrl.recordPerformance(report);}}
         );
         this.currentExporter = exporter;
 
@@ -454,7 +506,8 @@ export class DashboardUI {
             this.downloadBlob(blob, 'plexus-visual.webm');
         } catch (error) {
             if (!String(error instanceof Error ? error.message : error).includes('cancelled')) {
-                this.els.status.innerText = 'Hiba: export sikertelen';
+                this.exportCtrl.recordFailure(error);
+                this.els.status.innerText = 'Hiba: export sikertelen: ' + (error instanceof Error ? error.message : String(error));
             }
         } finally {
             if (this.currentExporter === exporter) this.currentExporter = null;
@@ -1239,12 +1292,14 @@ export class DashboardUI {
         const canvas = this.els.dramaturgyTimeline as HTMLCanvasElement;
         const rect = canvas.getBoundingClientRect();
         if (rect.height < 80) return null;
-        const points = this.getAutomationPlanView()?.points;
+        const points = this.getSortedScaledAutomationPoints();
         if (!points?.length) return null;
         const x = focusX * rect.width;
         let closestPoint: PerformanceAutomationPoint | null = null;
         let closestDistance = tolerancePx;
-        for (const point of points) {
+        for (const [i, point] of points.entries()) {
+            // Generated arrival bars are edited via the inspector; their cue remains selectable.
+            if (automationMorphWindow(point, points[i - 1]).arrivalAtCue) continue;
             const handleX = this.getTimelineXForTime(point.time + point.morphDurationSec, rect.width);
             const distance = Math.abs(handleX - x);
             if (distance <= closestDistance) { closestPoint = point; closestDistance = distance; }
@@ -1299,9 +1354,10 @@ export class DashboardUI {
         const y = focusY * rect.height;
         const { topPad, graphBottom } = this.getAutomationGraphMetrics(rect.height);
         if (y < topPad || y > graphBottom) return null;
-        for (const point of points) {
-            const startX = this.getTimelineXForTime(point.time, rect.width);
-            const endX = this.getTimelineXForTime(point.time + point.morphDurationSec, rect.width);
+        for (const [i, point] of points.entries()) {
+            const window = automationMorphWindow(point, points[i - 1]);
+            const startX = this.getTimelineXForTime(window.start, rect.width);
+            const endX = this.getTimelineXForTime(window.end, rect.width);
             if (endX <= startX || x < startX || x > endX) continue;
             return this.getBaseAutomationPointById(point.id);
         }
@@ -1958,6 +2014,7 @@ export class DashboardUI {
             }
             // Ignore a stale async automation load after playback has advanced to another point.
             if (options.automationPointId && options.automationPointId !== this.lastTriggeredAutomationPointId) return;
+            if (options.automationPoint && findActiveAutomationPoint(this.getAutomationPlanView(), State.currentTime) !== options.automationPoint) return;
             this.cachePreloadedPreset(fileName, presetData);
             this.applyPerformancePreset(presetData, options);
             // In semantic mode the resolver owns targetTuning, so re-base it on the freshly
@@ -1983,6 +2040,7 @@ export class DashboardUI {
                 this.cachePreloadedPreset(preset, payload);
             } catch { /* opportunistic */ }
         }));
+        if (State.performancePlan === plan || this.getBaseAutomationPlan() === plan) this.configureFiniteAutomation();
     }
 
     private presetUrl(fileName: string): string {
@@ -1996,6 +2054,9 @@ export class DashboardUI {
     }
 
     private applyPerformancePreset(payload: unknown, options: VisualPresetLoadOptions = {}): void {
+        if (State.visualMode === 'cosmic-wormhole') restoreSemanticBaseTuning(this.semanticResolver.hasPlan());
+        if (options.automationPoint) this.configureFiniteAutomation();
+        this.appliedAutomationPoint = options.automationPoint ?? null;
         const previousWormholeSpeed = State.targetTuning.wormholeSpeed;
         const previousWormholePathBend = State.targetTuning.wormholePathBend;
         const previousWormholePathBendVertical = State.targetTuning.wormholePathBendVertical;
@@ -2053,8 +2114,10 @@ export class DashboardUI {
             }
         }
         // Automation owns morph timing over preset visualTuning and morphProfile values.
+        if (options.automationPoint && State.visualMode === 'cosmic-wormhole') this.finiteAutomation.applyCanonicalTarget(options.automationPoint, State.targetTuning);
+        this.finiteRevisionApplied = this.finiteAutomation.revision;
         if (options.overrideMorph) applyAutomationMorphAuthority(State.targetTuning, options.overrideMorph);
-        if (options.automationPointId && options.overrideMorph) {
+        if (options.automationPointId && options.overrideMorph && !options.overrideMorph.cuePlacement) {
             const deltaSpeed = Math.abs(State.targetTuning.wormholeSpeed - previousWormholeSpeed);
             const deltaBend = Math.hypot(
                 State.targetTuning.wormholePathBend - previousWormholePathBend,
@@ -2138,10 +2201,9 @@ export class DashboardUI {
 
     // ─── Performance automation trigger ──────────────────────────────────────
 
-    private triggerPerformanceAutomation(): void {
+    private triggerPerformanceAutomation(plan = this.getAutomationPlanView()): void {
         // Preset automation always selects the slow-channel base. Semantic runtimes may own
         // tuning deltas above that base, but must not suppress the underlying preset change.
-        const plan = this.getAutomationPlanView();
         if (!plan?.points.length) {
             setActiveVisualTransitionComponent('automation', null);
             return;
@@ -2152,14 +2214,16 @@ export class DashboardUI {
             this.lastTriggeredAutomationPointId = null;
             return;
         }
-        if (activePoint.id === this.lastTriggeredAutomationPointId) return;
+        if (activePoint.id === this.lastTriggeredAutomationPointId && activePoint === this.lastTriggeredPointReference) return;
         this.lastTriggeredAutomationPointId = activePoint.id;
+        this.lastTriggeredPointReference = activePoint;
         setActiveVisualTransitionComponent('automation', `automation:${activePoint.id}`);
         // Morph authority is applied atomically with the preset payload in applyPerformancePreset
         // (via options.overrideMorph), not here -- otherwise the new morph metadata would act on
         // the still-old target tuning for the frame(s) between this call and the async preset load.
         void this.loadVisualPreset(activePoint.preset, {
             automationPointId: activePoint.id,
+            automationPoint: activePoint,
             overrideMorph: activePoint
         });
     }

@@ -5,6 +5,7 @@ interface HistoryInputCallbacks {
     endGesture: () => void;
     /** Blocks background edits during a modal decision, loading, regeneration or export. */
     blocked: () => boolean;
+    ownsLocally?: (target: EventTarget | null) => boolean;
 }
 
 const RANGE_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
@@ -41,6 +42,7 @@ export class HistoryInput {
     private readonly finish = (): void => { this.range = null; this.callbacks.endGesture(); };
     private readonly focusOut = (event: FocusEvent): void => { if (event.target === this.range) this.finish(); };
     private readonly pointerDown = (event: PointerEvent): void => {
+        if (this.callbacks.ownsLocally?.(event.target)) { this.finish(); return; }
         if (this.isRange(event.target) && !this.callbacks.blocked()) this.start(event.target);
         else this.finish();
     };
@@ -48,6 +50,7 @@ export class HistoryInput {
         if (RANGE_KEYS.has(event.key)) this.finish();
     };
     private readonly keyDown = (event: KeyboardEvent): void => {
+        if (this.callbacks.ownsLocally?.(event.target)) return;
         if (event.isComposing || event.keyCode === 229 || event.altKey) return;
         const key = event.key.toLowerCase();
         const modifier = event.ctrlKey || event.metaKey;

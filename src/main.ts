@@ -2,6 +2,8 @@ import './style.css';
 
 const bootStart = Date.now();
 import { AudioEngine } from './audio/AudioEngine';
+import { WormholeHostWorkerSource } from './visuals/WormholeHostWorkerSource';
+import { WormholeHostExactSource } from './visuals/WormholeHostExactSource';
 import { featureFlags } from './config/featureFlags';
 import { DashboardUI } from './ui/DashboardUI';
 import { SemanticRendererBridge, startPlexusRenderer } from './visuals/PlexusRenderer';
@@ -215,15 +217,24 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
               <option value="9:16">9:16</option>
               <option value="1:1">1:1</option>
             </select>
+            <select id="export-fps" class="timeline-select" aria-label="Export frame rate">
+              <option value="30">30 fps</option><option value="60" selected>60 fps</option>
+            </select>
+            <select id="export-performance" class="timeline-select" aria-label="Export speed">
+              <option value="economy" selected>Economy</option><option value="turbo">Turbo</option>
+            </select>
             <label class="timeline-checkbox" for="export-watermark">
               <input type="checkbox" id="export-watermark">
               <span>Watermark</span>
             </label>
             <button id="export-video-btn" class="timeline-export-btn" disabled>Export</button>
+            <button id="copy-export-diagnostics" class="timeline-export-btn" aria-label="Copy export settings and diagnostics">Copy export</button>
             <button id="stop-export-btn" class="timeline-export-btn is-hidden" disabled>Stop</button>
             <button id="cancel-export-btn" class="timeline-export-btn is-hidden" disabled>Cancel</button>
           </div>
         </div>
+        <output id="export-performance-status" aria-live="polite" style="font-size: 12px; line-height: 1.4;" hidden></output>
+        <output id="export-diagnostic-status" aria-live="polite" style="font-size: 12px; line-height: 1.4; overflow-wrap: anywhere;" hidden></output>
         <div id="strict-generator-settings" class="timeline-header-row is-hidden" style="padding-top: 4px; border-top: 1px solid rgba(255,255,255,0.05); margin-bottom: 8px;">
           <span class="timeline-title" style="margin-right: 8px;">Strict Mode:</span>
           <select id="strict-p1" class="timeline-select preset-select"></select>
@@ -286,11 +297,15 @@ semanticBridge.setSemanticAdapter(semanticAdapter);
 // width/height, not just the raster budget. Capping it keeps the advanced dashboard from being
 // disproportionately more expensive than the now-capped MVP page for the exact same preset.
 const isDesktopViewport = window.matchMedia('(min-width: 1024px)').matches;
-const previewQuality = createPreviewQualityControl(!isDesktopViewport);
+const previewQuality = createPreviewQualityControl(!isDesktopViewport, true, backend => engine.setAnalyzerBackend(backend));
+engine.onAnalysisBackend = previewQuality.showAnalysisBackend;
 document.getElementById('visual-tuning-controls')!.before(previewQuality.root);
 const appReadyPromise = new Promise<void>(resolve => {
   startPlexusRenderer('canvas-container', ui, engine, styleRegistry, semanticBridge, {
-    previewQuality: previewQuality.preference
+    previewQuality: previewQuality.preference,
+    createWormholeWorker: invalidate => new WormholeHostWorkerSource(invalidate),
+    createExactWormholeSource: () => new WormholeHostExactSource(),
+    onWormholeRasterChange: previewQuality.showWormholeRenderer
   });
   resolve();
 });

@@ -266,6 +266,15 @@ export interface PerformanceAutomationMeta {
 /** Canonical song-time origin of one published visual transition, never a playback clock. */
 export interface VisualTransitionAnchor { readonly id: string; readonly time: number }
 
+/** Requested evidence family for a generated proposal, not a detected event. Time is the canonical cue;
+ * eligible automatic preset bases can pre-roll to it. Manual/locked/legacy transitions start at time. */
+export interface AutomationCuePlacement {
+    role: 'scene-entry' | 'attack' | 'release' | 'structure' | 'melody' | 'fx';
+    /** Half-open originating scene/section window on the existing song clock. */
+    start: number;
+    end: number;
+}
+
 export interface PerformanceAutomationPoint {
     id: string;
     time: number;
@@ -279,8 +288,9 @@ export interface PerformanceAutomationPoint {
     morphDurationSec: number;
     morphCurve: 'linear' | 'easeInOut' | 'exponential';
     locked?: boolean;
-    /** Provenance of automatic cue placement (ADR-005 addendum); user-authored/locked points are not moved.
-     *  Not updated by manual edits and not serialized by Copy/Load. */
+    /** Originating generated purpose/window, retained by Copy/Load; manual/locked points remain user-owned. */
+    cuePlacement?: AutomationCuePlacement;
+    /** Selected evidence; stale after manual editing, intentionally omitted by Copy/Load. */
     cueAnchor?: {
         plannedTime: number;
         sourceTime: number;
@@ -290,7 +300,7 @@ export interface PerformanceAutomationPoint {
         after: number;
         plannedBefore: number;
         plannedAfter: number;
-        /** Optional selection explanation for the experimental role-aware gate. */
+        /** Selection explanation; generated placement roles also apply in ordinary mode. */
         role?: string;
     };
     // Automation-only behaviour flag: mirror the resolved preset's horizontal wormhole turn.
@@ -306,7 +316,14 @@ export interface PerformanceAutomationPlan {
     version: 1;
     source: 'auto' | 'edited';
     points: PerformanceAutomationPoint[];
-    cueAlignmentReport?: { proposedPoints: number; publishedPoints: number; omittedTimes: number[] };
+    cueAlignmentReport?: {
+        proposedPoints: number; publishedPoints: number; omittedTimes: number[];
+        /** Indexed by original proposal position: IDs are not required to be unique. */
+        decisions?: Array<{ proposalIndex: number; pointId: string; plannedTime: number;
+            status: 'initial' | 'anchored' | 'protected' | 'omitted'; placement?: AutomationCuePlacement;
+            selectedTime?: number; role?: string;
+            reason?: 'no-evidence' | 'no-role-evidence' | 'invalid-window' | 'collision' | 'insufficient-space' }>;
+    };
 }
 
 // ── Semantic / Dramaturgy Layer (ADR-003) ──────────────────────────────────
@@ -1027,10 +1044,46 @@ export interface TensionTrends {
     segments: TensionTrendSegment[];
 }
 
+/** Derived once at host publication; raw analyzer-v7 measurements/cues/events remain unchanged. */
+export interface TrackStructureContext {
+    start: number; end: number;
+    rmsRatio: number;
+    rhythm: number;
+    impactRate: number;
+    /** Magnitude shares, not independent source power or instrument identity. */
+    spectrum: { low: number; mid: number; high: number } | null;
+    activeBands: Array<'low' | 'mid' | 'high'>;
+}
+export interface TrackStructureDecision {
+    sourceSectionIndex: number; start: number; end: number;
+    originalLabel: TrackSectionLabel; label: TrackSectionLabel;
+    reasons: string[];
+    energyRatio: number; rhythm: number;
+    entryEnergyRise: number; entryRhythmRise: number;
+    energyTrend: number; rhythmTrend: number;
+    lowShare: number | null;
+    activeBands: TrackStructureContext['activeBands'];
+}
+export interface TrackStructureInterpretation {
+    version: 1;
+    source: 'published-bar-measurements';
+    typicalRms: number;
+    changedSections: number;
+    limitations: string[];
+    decisions: TrackStructureDecision[];
+    contexts: TrackStructureContext[];
+}
+
 export interface TrackAnalysis {
+    /** Optional chart-specific pool; no source identity, timing refinement or grid-only notes. */
+    rhythmOnsets?: import('./rhythmOnsets').RhythmOnsetPool;
+    /** Derived by AudioEngine after normalization, not a new worker detector. */
+    structureInterpretation?: TrackStructureInterpretation;
     /** Explicit experimental timing identity/provenance; no new accepted events. */
     eventTiming?: import('./eventTiming').EventTimingAnalysis;
     musicEvents?: import('./musicEvents').MusicEventLayer;
+    /** Measured acoustic activity/texture; not instrument identity, note truth or XR eligibility. */
+    musicActivity?: import('./musicEvents').AcousticActivityLayer;
     duration: number;
     /** Optional for legacy publications; current analyzer publishes exact PCM clock/support. */
     featureClock?: import('./featureClock').FeatureClock;
@@ -1148,6 +1201,9 @@ export interface AnalysisResult {
 }
 
 export interface AnalysisRequest {
+    /** Omission preserves legacy TS worker behavior; hosts explicitly request Auto. */
+    analysisBackend?: import('./AnalyzerBackend').AnalyzerBackend;
+    rhythmOnsets?: boolean;
     eventTiming?: 'local-band-v1' | 'local-band-v2';
     requestId: number;
     algorithmVersion: number;
@@ -1158,6 +1214,8 @@ export interface AnalysisRequest {
 
 export interface AnalysisSuccessMessage extends AnalysisResult {
     type: 'analysis_done';
+    /** Device/backend diagnostics, outside the immutable musical AnalysisResult. */
+    backend?: import('./AnalyzerBackend').AnalysisBackendInfo;
 }
 
 export interface AnalysisErrorMessage {

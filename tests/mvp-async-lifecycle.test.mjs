@@ -17,6 +17,7 @@ const plan = (name) => ({ name, points: [{ id: 'shared-id', preset: `${name}.jso
 
 // Real controller and pure helpers; only audio, IO and offline planner boundaries are controlled.
 function harness({ saveSucceeds = () => true } = {}) {
+    const flags = {};
     const state = { trackAnalysis: { name: 'A' }, duration: 60, availablePresets: [], preloadedPresets: {},
         targetTuning: {}, performancePlan: null, editedPerformancePlan: null };
     const requests = [], hashes = [], saves = [], events = [], fallbackCalls = [], presetRequests = [];
@@ -38,7 +39,7 @@ function harness({ saveSucceeds = () => true } = {}) {
         'src/audio/AudioEngine.ts': {},
         'src/export/WebMExporter.ts': {},
         'src/export/ExportCapabilityDetector.ts': {},
-        'src/config/featureFlags.ts': { featureFlags: {} },
+        'src/config/featureFlags.ts': { featureFlags: flags },
         'src/automation/generatorRouting.ts': { shouldUseVisualOs: () => true, stylePackForVisualMode: () => 'wormhole' },
         'src/automation/visualOsPlanLoader.ts': { generateVisualOsPerformancePlan: (analysis, options) => {
             const result = deferred(); requests.push({ analysis, options, ...result }); return result.promise;
@@ -47,6 +48,7 @@ function harness({ saveSucceeds = () => true } = {}) {
             fallbackCalls.push(args); return plan('fallback');
         } },
         'src/ui/semanticPlanRuntime.ts': {
+            restoreSemanticBaseTuning: () => { if (state.semanticBaseTuning) Object.assign(state.targetTuning, state.semanticBaseTuning); },
             computeAndPublishSemanticPlan: () => events.push('semantic'), snapshotSemanticBaseTuning: () => events.push('snapshot')
         },
         'src/state/visualTransitionState.ts': { setActiveVisualTransitionComponent: () => {} },
@@ -76,7 +78,7 @@ function harness({ saveSucceeds = () => true } = {}) {
             const result = deferred(); presetRequests.push({ url, ...result }); return result.promise;
         }, require: request => {
             assert.ok(request.startsWith('.'), `Unexpected dependency: ${request}`);
-            return load(path.resolve(path.dirname(file), request + '.ts'));
+            return load(path.resolve(path.dirname(file), request.endsWith('.ts') ? request : request + '.ts'));
         } }, { filename: file });
         return exports;
     }
@@ -93,7 +95,7 @@ function harness({ saveSucceeds = () => true } = {}) {
         state.trackAnalysis = { name };
         engine.onAnalysisComplete();
     }
-    return { state, controller, engine, callbacks, sessionSaves, sessions, requests, hashes, saves, events, storage, fallbackCalls, presetRequests, start,
+    return { state, flags, controller, engine, callbacks, sessionSaves, sessions, requests, hashes, saves, events, storage, fallbackCalls, presetRequests, start,
         normalizeCheckpoint: load(path.resolve(root, 'src/ui/mvp/sessionCheckpoint.ts')).normalizeCheckpoint };
 }
 
@@ -105,6 +107,9 @@ test('MVP host uses the same signed sampler after gains and retains direction th
         intensity: 1, confidence: 1, reason: 'build', morphDurationSec: 2, morphCurve: 'linear', spiralDirection: i ? -1 : 1 })) };
     h.state.visualMode = 'cosmic-wormhole'; h.state.automationMorphScale = 1; h.state.editedPerformancePlan = p;
     h.state.preloadedPresets['fixed.json'] = { visualMode: 'cosmic-wormhole', visualTuning: { wormholeSpiral: 2, transitionSpeed: .005 } };
+    // T13c: real MVP owns its cache; prior fixture incorrectly depended on dashboard global publication.
+    // Predecessor retained in Git3246bc0. Same payload and parity assertions remain.
+    h.controller.presetCache.set('fixed.json', h.state.preloadedPresets['fixed.json']);
     const expected = new WormholeSpiralAutomation(), out = cloneDefaultVisualTuning(), actual = cloneDefaultVisualTuning();
     expected.configure(h.controller.getAutomationPlanView(), name => h.state.preloadedPresets[name], 0,
         (raw, output) => Object.assign(output, h.controller.getBoostedTuning(raw)));
@@ -860,4 +865,69 @@ test('history invalidates late preset responses with reused IDs and resets on th
     c.setHistoryScope('all'); await h.start('B');
     assert.equal(c.getHistoryStatus().undoCount, 0); assert.equal(c.getHistoryStatus().redoCount, 0);
     assert.equal(c.getHistoryStatus().scope, 'all'); assert.equal(c.undo(), false);
+});
+
+test('fresh MVP locked finite lane uses only its owned cache and reaches the original deadline',()=>{
+    const h=harness(),load=createLoader();const {cloneDefaultVisualTuning}=load('config/visualTuning.ts');
+    h.state.targetTuning=cloneDefaultVisualTuning();h.state.visualMode='cosmic-wormhole';h.state.automationMorphScale=1;
+    h.state.editedPerformancePlan={version:1,source:'auto',points:[0,2].map((time,i)=>({id:'duplicate',time,preset:i?'b':'a',sectionId:'s',reason:'verse',
+        confidence:.8,intensity:1,locked:true,morphDurationSec:.1,morphCurve:'linear',cuePlacement:{role:'structure',start:0,end:60}}))};
+    h.controller.presetCache.set('a',{visualTuning:{wormholeSpeed:.1}});h.controller.presetCache.set('b',{visualTuning:{wormholeSpeed:7,transitionSpeed:0}});
+    const values=[];
+    for(const time of [0,2,2.05,2.1]){
+        h.state.currentTime=time;h.controller.prepareAutomationFrame();
+        const target=h.controller.getBoostedTuning(h.state.targetTuning),out=cloneDefaultVisualTuning();
+        assert.equal(h.controller.applyAutomatedTuning(time,out,target),true,`time=${time}; applied=${h.controller.appliedAutomationPoint?.time}; anchors=${h.controller.finiteAutomation.anchors.length}; current=${h.controller.getAutomationPlanView()?.points.length}`);values.push(out.wormholeSpeed);
+    }
+    assert.ok(Math.abs(values[2]-(values[1]+values[3])/2)<1e-10);
+    assert.ok(values[3]>values[1]);assert.deepEqual(h.state.preloadedPresets,{});
+});
+
+test('MVP automatic pre-roll preserves logical preset until cue and source plan through seek',()=>{
+ const h=harness(),load=createLoader(),{cloneDefaultVisualTuning}=load('config/visualTuning.ts');
+ h.state.targetTuning=cloneDefaultVisualTuning();h.state.visualMode='cosmic-wormhole';h.state.automationMorphScale=1;
+ h.state.editedPerformancePlan={version:1,source:'auto',points:[0,2].map((time,i)=>({id:'same',time,preset:i?'b':'a',sectionId:'s',reason:'verse',
+  confidence:1,intensity:1,morphDurationSec:.1,morphCurve:'linear',cuePlacement:{role:'structure',start:0,end:60}}))};
+ const before=JSON.stringify(h.state.editedPerformancePlan);
+ h.controller.presetCache.set('a',{visualTuning:{wormholeSpeed:.1}});h.controller.presetCache.set('b',{visualTuning:{wormholeSpeed:7,transitionSpeed:0}});
+ const values=[];
+ for(const time of [0,1.9,1.95,2,1.95]){
+  h.state.currentTime=time;h.controller.prepareAutomationFrame();const out=cloneDefaultVisualTuning(),target=h.controller.getBoostedTuning(h.state.targetTuning);
+  assert.equal(h.controller.applyAutomatedTuning(time,out,target),true);values.push(out.wormholeSpeed);
+  assert.equal(h.controller.appliedAutomationPoint.time,time<2?0:2);
+ }
+ assert.ok(Math.abs(values[2]-(values[1]+values[3])/2)<1e-10);assert.ok(Math.abs(values[4]-values[2])<1e-10);
+ assert.equal(JSON.stringify(h.state.editedPerformancePlan),before);assert.deepEqual(h.state.preloadedPresets,{});
+});
+
+test('MVP finite timeline captures the raw base rather than a prior semantic target', () => {
+    const h = harness(), load = createLoader();
+    const base = load('config/visualTuning.ts').cloneDefaultVisualTuning();
+    h.flags.semanticResolver = true; h.state.visualChoreography = { frames: [] };
+    h.state.semanticBaseTuning = { ...base, wormholeSpeed: .4 };
+    h.state.targetTuning = { ...base, wormholeSpeed: 3.4 };
+    h.controller.configureFiniteAutomation(null);
+    assert.equal(h.controller.finiteSeed.wormholeSpeed, .4);
+    assert.equal(h.state.targetTuning.wormholeSpeed, 3.4, 'seed capture never strips a paused render target');
+    h.flags.semanticResolver = false; h.state.trackAnalysis = {};
+    h.controller.configureFiniteAutomation(null);
+    assert.equal(h.controller.finiteSeed.wormholeSpeed, 3.4, 'inactive semantics retain the manual target');
+});
+
+test('MVP consecutive track loads hand off the raw base before the old semantic plan is replaced', async () => {
+    const h = harness(), load = createLoader();
+    const raw = load('config/visualTuning.ts').cloneDefaultVisualTuning();
+    h.state.visualMode = 'cosmic-wormhole'; h.flags.semanticResolver = true;
+    for (const name of ['B', 'C']) {
+        h.state.visualChoreography = { frames: [] };
+        h.state.semanticBaseTuning = { ...raw, wormholeSpeed: .4 };
+        h.state.targetTuning = { ...raw, wormholeSpeed: 2.4 };
+        await h.start(name);
+        assert.equal(h.state.targetTuning.wormholeSpeed, .4);
+        h.requests.at(-1).resolve(plan(name)); await flush();
+        h.hashes.at(-1).resolve(name); await flush();
+        // A partial first preset omits speed; it inherits the clean value across loads.
+        Object.assign(h.state.targetTuning, { lineWeight: 2 });
+        assert.equal(h.state.targetTuning.wormholeSpeed, .4);
+    }
 });

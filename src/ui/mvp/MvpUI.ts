@@ -13,6 +13,7 @@ import { QuickTuningDrawer } from './QuickTuningDrawer';
 import { TimelineToolbar } from './TimelineToolbar';
 import { IntentInfoPanel } from './IntentInfoPanel';
 import { ExportDialog } from './ExportDialog';
+import { CaptionEditor } from './CaptionEditor';
 import { FirstRunScreen } from './FirstRunScreen';
 import { AnalyzingScreen } from './AnalyzingScreen';
 import { UnsavedChangesDialog } from './UnsavedChangesDialog';
@@ -42,6 +43,7 @@ export class MvpUI {
     private readonly previewCol: HTMLElement;
     private readonly stageFrame: HTMLElement;
     private readonly previewStage: PreviewStage;
+    private readonly captions: CaptionEditor;
     private readonly transport: TransportBar;
     private readonly journey: JourneyTimeline;
     private readonly timelineToggleBtn: HTMLButtonElement;
@@ -75,6 +77,8 @@ export class MvpUI {
     private timelineHidden = false;
     private toastTimer: number | null = null;
     private viewKey = '';
+    private exportJob: symbol | null = null;
+    private captionFrame: number | null = null;
     private readonly previewQualityControl?: ReturnType<typeof createPreviewQualityControl>;
 
     constructor(engine: AudioEngine, hasTimeBasedSemanticPlan: () => boolean = () => false,
@@ -100,10 +104,14 @@ export class MvpUI {
             onTogglePlay: () => this.togglePlay(),
             onFullscreen: () => this.toggleFullscreen()
         });
+        this.captions = new CaptionEditor(this.previewStage.root, (time) => {
+            this.controller.pause();
+            this.controller.commitScrub(time);
+        });
         this.transport = new TransportBar({
             onPlayToggle: () => this.togglePlay(),
             onRestart: () => this.controller.commitScrub(0),
-            onScrub: (time) => { this.controller.scrub(time); this.transport.setTime(time); this.journey.setPlayhead(time); },
+            onScrub: (time) => { this.controller.scrub(time); this.transport.setTime(time); this.journey.setPlayhead(time); this.captions.updateTime(time, this.controller.isPlaying()); },
             onScrubCommit: () => this.controller.commitScrub(this.controller.getCurrentTime())
         });
         // .mvp-stage-frame is the shared positioning box for the video itself and the quick
@@ -119,6 +127,7 @@ export class MvpUI {
         this.stageFrame.appendChild(this.previewStage.root);
         this.previewCol.appendChild(this.stageFrame);
         this.previewCol.appendChild(this.transport.root);
+        this.previewCol.appendChild(this.captions.root);
 
         this.sideCol = document.createElement('div');
         this.sideCol.className = 'mvp-side-col';
@@ -173,7 +182,7 @@ export class MvpUI {
         this.timelineToggleBtn = journeyPanel.querySelector('.mvp-journey-toggle-btn')!;
         this.timelineToggleBtn.addEventListener('click', () => this.toggleTimelineVisibility());
         this.journey = new JourneyTimeline({
-            onScrub: (time) => { this.controller.scrub(time); this.transport.setTime(time); },
+            onScrub: (time) => { this.controller.scrub(time); this.transport.setTime(time); this.captions.updateTime(time, this.controller.isPlaying()); },
             onScrubCommit: (time) => this.controller.commitScrub(time),
             onSelectMoment: (id) => this.selectMoment(id),
             onMoveMomentCommit: (id, time) => this.controller.moveMoment(id, time),
@@ -236,8 +245,10 @@ export class MvpUI {
 
         this.exportDialog = new ExportDialog({
             onStart: (config) => void this.runExport(config),
-            onStop: () => this.controller.stopAndSaveExport(),
-            onCancel: () => { this.controller.cancelExport(); this.exportDialog.setActive(false); }
+            onStop: () => { if (this.exportJob) this.controller.stopAndSaveExport(); },
+            onCancel: () => { if (this.exportJob) this.controller.cancelExport(); },
+            getCacheSummary: () => this.controller.getExportCacheSummary(),
+            onClearCache: () => this.controller.clearExportCache()
         });
 
         this.root.appendChild(topbar);
@@ -257,6 +268,7 @@ export class MvpUI {
         );
         this.root.appendChild(this.unsavedChangesDialog.root);
         this.unsavedChangesGuard = new UnsavedChangesGuard(window, {
+            hasActiveExport: () => this.exportJob !== null,
             hasChanges: () => this.controller.hasUnsavedChanges(),
             confirm: (continuing) => this.unsavedChangesDialog.confirm(continuing)
         });
@@ -266,7 +278,7 @@ export class MvpUI {
         this.trackBpmEl = topbar.querySelector('.mvp-track-bpm')!;
         this.exportBtn = topbar.querySelector('.mvp-export-btn')!;
         this.exportBtn.addEventListener('click', () => {
-            if (!this.controller.canExport()) { this.showToast('Load a track before exporting.'); return; }
+            if (!this.exportJob && !this.controller.canExport()) { this.showToast('Load a track before exporting.'); return; }
             this.exportDialog.open();
         });
 
@@ -285,11 +297,19 @@ export class MvpUI {
             onProgress: (progress) => this.analyzing.setProgress(progress),
             onAnalysisComplete: () => this.showReady(),
             onAnalysisError: (message) => { this.showToast(message); this.showFirstRun(); },
-            onPlaybackStateChange: (isPlaying) => { this.previewStage.setPlaying(isPlaying); this.transport.setPlaying(isPlaying); },
+            onPlaybackStateChange: (isPlaying) => {
+                this.previewStage.setPlaying(isPlaying); this.transport.setPlaying(isPlaying);
+                this.captions.updateTime(this.controller.getCurrentTime(), isPlaying);
+                if (isPlaying) this.startCaptionClock();
+            },
             onPositionChange: (time) => {
                 if (!this.transport.isDragging()) { this.transport.setTime(time); this.journey.setPlayhead(time); }
+                this.captions.updateTime(time, this.controller.isPlaying());
             },
-            onPlaybackEnded: () => { this.previewStage.setPlaying(false); this.transport.setPlaying(false); },
+            onPlaybackEnded: () => {
+                this.previewStage.setPlaying(false); this.transport.setPlaying(false);
+                this.captions.updateTime(this.controller.getDuration(), false);
+            },
             onPlanChanged: () => this.refreshJourney(),
             onHistoryChanged: () => this.timelineToolbar.setHistoryState(this.controller.getHistoryStatus(), this.controller.canUseHistory()),
             onSaveStateChanged: () => {
@@ -311,7 +331,8 @@ export class MvpUI {
             undo: () => this.applyHistory(false), redo: () => this.applyHistory(true),
             beginGesture: () => this.controller.beginHistoryGesture(),
             endGesture: () => this.controller.endHistoryGesture(),
-            blocked: () => this.historyBlocked()
+            blocked: () => this.historyBlocked(),
+            ownsLocally: (target) => this.captions.ownsInput(target)
         });
         void MvpVisualController.detectExportCapabilities().then((report) => this.exportDialog.applyCapabilityReport(report));
         // Compare small view settings only after UI events, never in the render/audio loop.
@@ -373,10 +394,14 @@ export class MvpUI {
     // ─── File lifecycle ─────────────────────────────────────────────────────
 
     private handleFile(file: File): void {
-        void this.unsavedChangesGuard.run(() => { void this.controller.loadFile(file); });
+        if (this.exportJob) return;
+        void this.unsavedChangesGuard.run(() => {
+            if (!this.exportJob) void this.controller.loadFile(file);
+        });
     }
 
     private showAnalyzing(fileName: string): void {
+        this.captions.loadTrack(null, 0);
         this.analyzing.setTrackName(fileName);
         this.analyzing.setProgress(0);
         this.firstRun.root.classList.add('mvp-hidden');
@@ -397,6 +422,7 @@ export class MvpUI {
         this.transport.setEnabled(true);
         this.transport.setDuration(State.duration);
         this.transport.setTime(0);
+        this.captions.loadTrack(this.controller.getTrackContentHash(), this.controller.getDuration());
         this.journey.setTrackData(State.trackAnalysis, State.duration);
         const buffer = this.controller.getAudioBuffer();
         if (buffer) this.journey.setAudioBuffer(buffer);
@@ -455,6 +481,7 @@ export class MvpUI {
     }
 
     private showFirstRun(): void {
+        this.captions.loadTrack(null, 0);
         this.analyzing.root.classList.add('mvp-hidden');
         this.workspaceEl.classList.add('mvp-hidden');
         this.firstRun.root.classList.remove('mvp-hidden');
@@ -491,7 +518,7 @@ export class MvpUI {
 
     private historyBlocked(): boolean {
         return !this.controller.canUseHistory() || Boolean(document.querySelector('dialog[open]'))
-            || !this.exportDialog.root.classList.contains('mvp-hidden');
+            || this.exportDialog.blocksWorkspaceShortcuts();
     }
 
     private applyHistory(redo: boolean): void {
@@ -572,6 +599,7 @@ export class MvpUI {
             void (document.exitFullscreen?.() ?? doc.webkitExitFullscreen?.());
             return;
         }
+        if (this.exportJob) { this.showToast('Finish the export before entering fullscreen.'); return; }
         void (el.requestFullscreen?.() ?? el.webkitRequestFullscreen?.());
     }
 
@@ -592,6 +620,7 @@ export class MvpUI {
     // its rAF redraw loop, and restores whichever state the button left it in on exiting
     // Fullscreen, rather than always coming back visible).
     private updateTimelineVisibility(): void {
+        if (this.isNativeFullscreen()) this.captions.close();
         const visible = !this.timelineHidden && !this.isNativeFullscreen();
         this.journey.setVisible(visible);
         this.timelineToggleBtn.classList.toggle('is-active', this.timelineHidden);
@@ -605,16 +634,40 @@ export class MvpUI {
     // ─── Export ─────────────────────────────────────────────────────────────
 
     private async runExport(config: ExportConfig): Promise<void> {
-        this.exportDialog.setActive(true);
+        if (this.exportJob) return;
+        const job = Symbol();
+        const locked = Array.from(this.root.children).filter((element): element is HTMLElement =>
+            element instanceof HTMLElement && element !== this.exportDialog.root && !element.inert);
+        this.exportJob = job;
         try {
-            const blob = await this.controller.startExport(config, (progress) => this.exportDialog.setProgress(progress));
-            this.downloadBlob(blob, 'plexus-visual.webm');
+            this.exportDialog.setActive(true);
+            this.exportDialog.setStatus('Preparing export…');
+            for (const element of locked) element.inert = true;
+            this.unsavedChangesGuard.sync();
+            const blob = await this.controller.startExport(config, progress => {
+                if (this.exportJob === job) this.exportDialog.setProgress(progress);
+            }, report => { if (this.exportJob === job) this.exportDialog.recordDiagnostic(report); },
+                report => { if (this.exportJob === job) this.exportDialog.recordPerformance(report); });
+            if (this.exportJob !== job) return;
+            const extension = config.format === 'mp4' ? 'mp4' : 'webm';
+            const highPrecision = extension === 'mp4'
+                ? config.mp4VideoCodec === 'vp9-10bit' : config.webmBitDepth === 10;
+            const filename = `plexus-visual${highPrecision ? ' (10-bit)' : ''}.${extension}`;
+            this.downloadBlob(blob, filename);
             this.exportDialog.setStatus('Done — check your downloads.');
         } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            if (!message.includes('cancelled')) this.exportDialog.setStatus('Export failed.');
+            if (this.exportJob === job) {
+                this.exportDialog.recordFailure(error);
+                const message = error instanceof Error ? error.message : String(error);
+                this.exportDialog.setStatus(message.includes('cancelled') ? 'Export cancelled.' : message);
+            }
         } finally {
-            this.exportDialog.setActive(false);
+            if (this.exportJob === job) {
+                this.exportJob = null;
+                for (const element of locked) element.inert = false;
+                this.unsavedChangesGuard.sync();
+                this.exportDialog.setActive(false);
+            }
         }
     }
 
@@ -643,10 +696,21 @@ export class MvpUI {
     updateDashboard(): void {
         this.controller.tick();
         const time = this.controller.getCurrentTime();
+        if (this.controller.isPlaying() && this.captions.hasCues()) this.startCaptionClock();
         if (!this.transport.isDragging()) {
             this.transport.setTime(time);
             this.journey.setPlayhead(time);
         }
+    }
+
+    private startCaptionClock(): void {
+        if (this.captionFrame !== null || !this.captions.hasCues() || this.exportJob) return;
+        this.captionFrame = requestAnimationFrame(() => {
+            this.captionFrame = null;
+            if (!this.controller.isPlaying() || this.exportJob) return;
+            this.captions.updateTime(this.controller.getCurrentTime(), true);
+            this.startCaptionClock();
+        });
     }
 
     setExportTarget(p5Instance: unknown, canvas: HTMLCanvasElement): void {
@@ -664,7 +728,11 @@ export class MvpUI {
         return this.controller.getBoostedTuning(rawTuning);
     }
 
-    applyAutomatedSpiral(songTime: number, tuning: VisualTuningConfig) {
-        return this.controller.applyAutomatedSpiral(songTime, tuning);
+    prepareAutomationFrame(): void { this.controller.prepareAutomationFrame(); }
+    applyAutomatedTuning(time: number, out: VisualTuningConfig, target: VisualTuningConfig): boolean {
+        return this.controller.applyAutomatedTuning(time, out, target);
+    }
+    applyAutomatedSpiral(songTime: number, tuning: VisualTuningConfig, resolvedBase?: VisualTuningConfig) {
+        return this.controller.applyAutomatedSpiral(songTime, tuning, resolvedBase);
     }
 }

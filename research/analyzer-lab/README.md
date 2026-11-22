@@ -1,5 +1,10 @@
 # Plexus Analyzer Oracle Lab
 
+The [T13f full-song study](docs/FULL-SONG-STRUCTURE-STUDY.md) runs actual All-In-One and
+SongFormer predictions on three complete local recordings, with original PCM identity,
+one-to-one boundary agreement and explicit taxonomy/rights limits. These optional isolated
+research tools do not register an automatic provider or promote predictions into the product.
+
 The [AN-03G record](docs/AN-03G-VALIDATION.md) adds an actual physical-band DSP
 improvement:63 more known and71 more new authored attacks at2 ms without extra
 or negative increases. A pure semantic evidence gate retains both-library
@@ -120,3 +125,37 @@ original scripts and [configurable replay tools](tools/archive/README.md), inclu
 their limitations. Large generated audio/models/logs and environments remain
 ignored; compact evidence and source identities are versioned. A past result is
 never rewritten to represent an improvement in a later run.
+
+The [cue-placement evaluator](diagnostics/evaluate-cue-placement.mjs) reproduces the shipped
+Wormhole Visual OS gate on the same channel-0 float32/44.1kHz PCM as the movement evaluator, or
+replays one immutable full TrackAnalysis without decoding/DSP again. From the repository root:
+
+```powershell
+node research/analyzer-lab/diagnostics/evaluate-cue-placement.mjs --recording TRACK.mp3 logs/NEW-before.json
+node research/analyzer-lab/diagnostics/evaluate-cue-placement.mjs --capture logs/NEW-before.json logs/NEW-after.json
+```
+
+Use fresh paths; outputs are exclusive, include exact PCM/analysis and implementation identities,
+and fail if the shipped planner falls back or mutates its input. The canonical recording mode
+runs raw analyzeAudio plus published structure-v1, then Active/Expressive cosmic-wormhole planning.
+It does not run external models or validate source labels as musical truth. The source projection
+can feed the [full-song observer](diagnostics/compare-full-structure.mjs); large captures remain
+ignored local artifacts. [T13g](docs/FULL-SONG-STRUCTURE-STUDY.md#product-follow-up---t13g-2026-10-28)
+records the bounded product correction and changing-cohort limits.
+
+The existing movement evaluator also supports the requested percussive pool and exact replay:
+
+```powershell
+node scripts/evaluate-movement.mjs --recording TRACK.mp3 logs/NEW-musical.json --percussive-pool
+node scripts/evaluate-movement.mjs --source logs/NEW-musical.json.source.json logs/NEW-replay.json --percussive-pool
+```
+
+Recording mode retains legacy events/attention, the additional pool/clock/attention, PCM identity
+and the hash of the complete interpreted analysis excluding only the new pool. Source mode
+reuses those values without decode or DSP. The current pool consumer separates the legacy
+Activity budget from expanded candidate choice. A missing/invalid requested pool throws instead
+of producing a misleading fallback score. Ordinary invocations keep their historical meaning.
+Use exclusive new paths and retain source/version identities for both policies. The equal-
+cardinality comparison describes the selector's own published features; it is not independent
+music accuracy. [T12d protocol and amendment](../../documents/features/music-events.md#t12d-percussive-source-projection---predeclared-product-experiment-2026-10-28)
+records the rejected density-inflating draft and the bounded accepted consumer.

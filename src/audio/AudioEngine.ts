@@ -1,3 +1,4 @@
+import { interpretTrackStructure } from '../analyzer/TrackStructure';
 import AnalyzerWorker from './analyzer.worker.ts?worker';
 import { ANALYSIS_ALGORITHM_VERSION, createEmptyTrackAnalysis, normalizeTrackAnalysis, normalizeAudioFrame } from '../analyzer';
 import { featureFlags } from '../config/featureFlags';
@@ -5,10 +6,13 @@ import { State } from '../state/store';
 import { resetActiveVisualTransitions } from '../state/visualTransitionState';
 import type { AnalysisWorkerMessage, VisualFeatureFrame, VisualScorePlan } from '../types';
 import { HeroMetronome } from './HeroMetronome';
+import { normalizeAnalyzerBackend, type AnalyzerBackend, type AnalysisBackendInfo } from '../types/AnalyzerBackend';
 
 const EMPTY_FEATURES: VisualFeatureFrame = { melody: 0, vocal: 0, fx: 0, density: 0, brightness: 0, tension: 0 };
 
 export interface AudioEngineOptions {
+    /** XR prepares an additional percussive pool once; other hosts retain their exact default. */
+    readonly rhythmOnsets?: boolean;
     /** Host-owned opt-in, carried across the request-id-protected worker boundary. */
     readonly eventTiming?: 'local-band-v1' | 'local-band-v2';
     /** Omit to retain the dashboard's live State.loopPlayback preference. */
@@ -17,6 +21,13 @@ export interface AudioEngineOptions {
 }
 
 export class AudioEngine {
+    private analysisBackendPreference: AnalyzerBackend = 'auto';
+    private backendInfo: AnalysisBackendInfo | null = null;
+    public onAnalysisBackend?: (info: AnalysisBackendInfo | null) => void;
+
+    /** Applies to the next load only; a running request keeps its captured backend. */
+    setAnalyzerBackend(value: AnalyzerBackend): void { this.analysisBackendPreference = normalizeAnalyzerBackend(value); }
+    getAnalysisBackendInfo(): AnalysisBackendInfo | null { return this.backendInfo; }
     private ctx: AudioContext | null = null;
     private buffer: AudioBuffer | null = null;
     private source: AudioBufferSourceNode | null = null;
@@ -74,6 +85,8 @@ export class AudioEngine {
     }
 
     private clearAnalysisState() {
+        this.backendInfo = null;
+        this.onAnalysisBackend?.(null);
         this.stopBeepSources();
         this.beepBuffers = [];
         State.duration = 0;
@@ -120,6 +133,7 @@ export class AudioEngine {
         this.stop(true);
         this.terminateActiveWorker();
         const requestId = ++this.currentAnalysisRequestId;
+        const analysisBackend = this.analysisBackendPreference;
         this.clearAnalysisState();
         this.buffer = null;
 
@@ -145,10 +159,12 @@ export class AudioEngine {
 
             worker.postMessage({
                 requestId,
+                analysisBackend,
                 algorithmVersion: ANALYSIS_ALGORITHM_VERSION,
                 samples: analysisSamples.buffer,
                 sampleRate: State.sampleRate,
                 phraseSize: State.targetTuning.phraseSize,
+                ...(this.options.rhythmOnsets ? { rhythmOnsets: true } : {}),
                 ...(this.options.eventTiming ? { eventTiming: this.options.eventTiming } : {})
             }, [analysisSamples.buffer]);
 
@@ -163,13 +179,19 @@ export class AudioEngine {
                 this.terminateActiveWorker();
 
                 if (e.data.type === 'analysis_done') {
+                    this.backendInfo = e.data.backend ?? { requested: analysisBackend, used: 'typescript' };
+                    this.onAnalysisBackend?.(this.backendInfo);
                     State.bpm = e.data.bpm;
                     State.targetTuning.dynamicsThreshold = e.data.adaptiveThreshold;
                     State.visualTuning.dynamicsThreshold = e.data.adaptiveThreshold;
                     State.frames = e.data.frames.map(normalizeAudioFrame);
                     State.events = e.data.events;
                     // Strict normalization mapping incoming generic objects to rigorous domain models
-                    State.trackAnalysis = normalizeTrackAnalysis(e.data.trackAnalysis, State.bpm, e.data.events);
+                    // One versioned structural view for all hosts, before callbacks/stems. No frame work.
+                    const normalizedAnalysis = normalizeTrackAnalysis(e.data.trackAnalysis, State.bpm, e.data.events);
+                    // Host-derived provenance is never accepted from a worker/import packet.
+                    delete normalizedAnalysis.structureInterpretation;
+                    State.trackAnalysis = interpretTrackStructure(normalizedAnalysis, e.data.events, e.data.trackAnalysis.bars);
                     this.onVisualScorePlan(State.trackAnalysis.externalVisualScorePlan ?? null);
                     State.trackAnalysis.bpm = e.data.bpm;
                     State.hopSize = e.data.hopSize;

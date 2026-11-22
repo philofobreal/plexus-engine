@@ -20,14 +20,17 @@ import { extractResidualOnsets } from './ResidualOnsets';
 import { extractDifferenceOnsets } from './DifferenceOnsets';
 import { refineAcceptedEventTiming, retimePercussiveCues } from './AcceptedEventTiming';
 import { projectAcceptedMusicEvents } from '../types/musicEvents';
+import { MusicActivity } from './MusicActivity';
 
 export function analyzeAudio(input: AnalyzeAudioInput): AnalysisResult {
-    const { samples, sampleRate, options, onProgress } = input;
+    const { samples, sampleRate, options, onProgress, fftKernelFactory } = input;
     const channel = samples;
     const hopSize = options?.hopSize ?? DEFAULT_ANALYSIS_HOP_SIZE;
     const requestId = options?.requestId ?? 0;
     validateAnalysisClock(sampleRate, hopSize);
     validateAnalysisSamples(channel);
+    if (options?.rhythmOnsets !== undefined && typeof options.rhythmOnsets !== 'boolean')
+        throw new Error('Rhythm onset option must be boolean');
     if (!Number.isSafeInteger(requestId) || requestId < 0) throw new Error('Analysis request id must be a nonnegative integer');
     const duration = channel.length / sampleRate;
     if (options?.eventTiming !== undefined && !['local-band-v1', 'local-band-v2'].includes(options.eventTiming))
@@ -43,13 +46,14 @@ export function analyzeAudio(input: AnalyzeAudioInput): AnalysisResult {
         ? extractResidualOnsets(channel, sampleRate) : extractAdaptiveOnsets(channel, sampleRate)) : undefined;
     const predictiveOnsets = options?.predictiveOnsets ? extractPredictiveOnsets(channel, sampleRate) : undefined;
     const acousticOnsets = options?.acousticOnsets === undefined ? undefined
-        : extractAcousticOnsets(channel, sampleRate, options.acousticOnsets);
+        : extractAcousticOnsets(channel, sampleRate, options.acousticOnsets, fftKernelFactory);
 
-    const calibration = estimateSpectralCalibration(channel, sampleRate, hopSize);
-    const features = new FeatureExtractor(channel, sampleRate, hopSize, calibration);
+    const calibration = estimateSpectralCalibration(channel, sampleRate, hopSize, fftKernelFactory);
+    const features = new FeatureExtractor(channel, sampleRate, hopSize, calibration, fftKernelFactory);
+    const activity = new MusicActivity(channel, sampleRate, hopSize, fftKernelFactory);
     features.process((p) => {
         onProgress?.(p, 'Analyzing music...');
-    });
+    }, (start, re, im) => activity.observe(start, re, im));
 
     const grid = new GridAligner(features, sampleRate, hopSize);
     grid.calculate();
@@ -86,7 +90,7 @@ export function analyzeAudio(input: AnalyzeAudioInput): AnalysisResult {
     const brightness = applyEMA(classified.brightnessRaw, 0.1);
     const tension = applyEMA(classified.tensionRaw, 0.05);
     const perceptualSpectrum = buildPerceptualSpectrum(features);
-    const lowFrequency = extractLowFrequencies(channel, sampleRate, hopSize);
+    const lowFrequency = extractLowFrequencies(channel, sampleRate, hopSize, fftKernelFactory);
 
     let outFrames: AudioFrame[] = new Array(features.totalFrames);
     let visualFeatures: VisualFeatureFrame[] = new Array(features.totalFrames);
@@ -182,6 +186,11 @@ export function analyzeAudio(input: AnalyzeAudioInput): AnalysisResult {
         timingConfidence: grid.timingConfidence
     };
     trackAnalysis.musicEvents = projectAcceptedMusicEvents(publishedEvents, trackAnalysis.featureClock!);
+    // Explicit experimental accepted-event retiming retains its own source and compatibility.
+    if (options?.rhythmOnsets && !refined) trackAnalysis.rhythmOnsets = {
+        algorithm: 'percussive-pool-v1', clock: { ...trackAnalysis.featureClock! }, events: cueBuilder.rhythmEvents()
+    };
+    trackAnalysis.musicActivity = activity.finish();
 
     return {
         requestId,

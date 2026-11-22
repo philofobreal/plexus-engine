@@ -166,3 +166,89 @@ test('shared context has no host IO, canvas, clock, XR defaults or plan generati
     assert.ok(predecessor.includes('private readonly macros = { ...XR_WORMHOLE_MACROS }'));
     assert.equal(createHash('sha256').update(predecessor).digest('hex'), '173b0d2731d245798d76de6b157154d3c72c130f3e9b1c3aad4dbbe97554d436');
 });
+
+test('XR typed finite tuning is seek independent with partial presets and respects player spiral override',()=>{
+    const {WormholeFrameContext}=baseLoad('visuals/WormholeFrameContext.ts');
+    const points=[{...point(0),preset:'a'},{...point(2),preset:'b',morphDurationSec:.1,morphCurve:'linear'}]
+        .map(p=>({...p,locked:true,cuePlacement:{role:'structure',start:0,end:10}}));
+    const publication=analysis(baseLoad,points),input=seed('raw');
+    const assets=new Map([['a',{visualTuning:{wormholeSpeed:.1,lineWeight:5}}],['b',{visualTuning:{wormholeSpeed:7,wormholeSpiral:.8,transitionSpeed:0}}]]);
+    const direct=new WormholeFrameContext(input),forward=new WormholeFrameContext(input);
+    for(const c of [direct,forward]){c.prepare(publication);c.preparePlan(publication.performancePlan,assets);c.setPresentation({spiralDirection:'left'});}
+    direct.step(2.05,false,0,null,true,true);
+    for(let i=0;i<=123;i++)forward.step(i/60,true,1/60,i?(i-1)/60:null,false,i===0);
+    near(direct.state.visualTuning.wormholeSpeed,3.55);
+    near(direct.state.visualTuning.lineWeight,5);
+    near(forward.state.visualTuning.wormholeSpeed,direct.state.visualTuning.wormholeSpeed);
+    near(direct.state.visualTuning.wormholeSpiral,.6);
+    assert.equal(direct.state.visualTuning.wormholeSpiralDirection,-1);
+    assert.equal(direct.state.spiralTransitionAnchor,null);
+    direct.step(2.1,false,.05,2.05,false,false);near(direct.state.visualTuning.wormholeSpeed,7);near(direct.state.visualTuning.wormholeSpiral,.8);
+    direct.step(2.05,false,0,2.1,true,true);near(direct.state.visualTuning.wormholeSpeed,3.55);near(direct.state.visualTuning.lineWeight,5);
+    direct.setPresentation({spiralDirection:'right'});direct.step(2.05,false,0,2.05,false,true);
+    assert.equal(direct.state.visualTuning.wormholeSpiralDirection,1);
+});
+
+test('XR automatic base and forced spiral arrive at cue without advancing event or logical ownership',()=>{
+ const {WormholeFrameContext}=baseLoad('visuals/WormholeFrameContext.ts');
+ const points=[{...point(0),preset:'a'},{...point(2),preset:'b',morphDurationSec:.1,morphCurve:'linear'}]
+  .map(p=>({...p,cuePlacement:{role:'structure',start:0,end:10}}));
+ const publication=analysis(baseLoad,points),original=JSON.stringify(publication.performancePlan);
+ publication.events=[{time:2,type:1}];publication.trackAnalysis.cues=[];
+ const c=new WormholeFrameContext(seed('raw'));c.prepare(publication);
+ c.preparePlan(publication.performancePlan,new Map([['a',{visualTuning:{wormholeSpeed:.1,lineWeight:5}}],['b',{visualTuning:{wormholeSpeed:7,wormholeSpiral:.8,transitionSpeed:0}}]]));
+ c.setPresentation({spiralDirection:'left'});c.step(1.95,false,0,null,true,true);
+ near(c.state.visualTuning.wormholeSpeed,3.55);near(c.state.visualTuning.wormholeSpiral,.6);near(c.state.visualTuning.lineWeight,5);
+ assert.equal(c.state.visualTuning.wormholeSpiralDirection,-1);assert.equal(c.state.activeVisualTransitionId,'automation:0');assert.equal(c.state.beatDecay,0);
+ c.step(2,false,.05,1.95,false,false);near(c.state.visualTuning.wormholeSpeed,7);near(c.state.visualTuning.wormholeSpiral,.8);
+ assert.equal(c.state.activeVisualTransitionId,'automation:2');assert.equal(c.state.beatDecay,baseLoad('visuals/transientDecay.ts').BEAT_DECAY_PER_FRAME);
+ c.step(1.95,false,0,2,true,true);near(c.state.visualTuning.wormholeSpeed,3.55);near(c.state.visualTuning.wormholeSpiral,.6);
+ assert.equal(c.state.activeVisualTransitionId,'automation:0');assert.equal(c.state.beatDecay,0);
+ assert.equal(JSON.stringify(publication.performancePlan),original);
+});
+
+test('XR default arrival projection matches the dashboard/MVP common scale without mutating publication',()=>{
+ const {WormholeFrameContext}=baseLoad('visuals/WormholeFrameContext.ts'),{applyMorphScale}=baseLoad('automation/morphScale.ts');
+ const points=[{...point(0),preset:'a'},{...point(.5),preset:'b'},{...point(9),preset:'c',morphDurationSec:1}]
+  .map(p=>({...p,cuePlacement:{role:'structure',start:0,end:10}}));
+ const publication=analysis(baseLoad,points),before=JSON.stringify(publication.performancePlan),c=new WormholeFrameContext(seed('raw'));
+ c.prepare(publication);c.preparePlan(publication.performancePlan,new Map(['a','b','c'].map(n=>[n,payload])));
+ assert.deepEqual(plain(c.plan),plain(applyMorphScale(publication.performancePlan,1,{durationSec:publication.duration})));
+ assert.equal(JSON.stringify(publication.performancePlan),before);
+});
+
+test('mixed XR plans never acquire an automatic rescale of protected authored durations',()=>{
+ const {WormholeFrameContext}=baseLoad('visuals/WormholeFrameContext.ts');
+ const points=[{...point(0),morphDurationSec:4,locked:true},{...point(.5)},{...point(9)}]
+  .map(p=>({...p,cuePlacement:{role:'structure',start:0,end:10}}));
+ const publication=analysis(baseLoad,points),c=new WormholeFrameContext(seed('raw'));c.prepare(publication);
+ c.preparePlan(publication.performancePlan,new Map([['fixed.json',payload]]));
+ assert.equal(c.plan,publication.performancePlan);assert.equal(c.plan.points[0].morphDurationSec,4);
+});
+
+test('actual XR context samples semantic transitions continuously over finite preset pre-roll exactly once',()=>{
+ const {WormholeFrameContext}=baseLoad('visuals/WormholeFrameContext.ts'),input=seed('raw');
+ input.policy.semanticResolver=true;input.rawTuning.transitionSpeed=0;
+ const points=[{...point(0),preset:'a'},{...point(4),preset:'b',morphDurationSec:2}].map(p=>({...p,cuePlacement:{role:'structure',start:0,end:10}}));
+ const publication=analysis(baseLoad,points),c=new WormholeFrameContext(input);c.prepare(publication);
+ const f=(time,progress)=>({time,motifId:'a',phrasePosition:0,actions:{accelerate:progress},activeOperators:[],motifIntensity:0,motifDensity:0,motifMotion:0,novelty:0,
+  transition:{behavior:'morph',progress,preserve:[],fromMotif:'void-minimal',toMotif:'tunnel-drive'}});
+ c.choreography={version:1,frames:[f(2,0),f(3,.5),f(3.999999,1),{time:4,motifId:'b',actions:{},activeOperators:[]}],
+  score:{version:1,motifs:[],transitions:[{fromMotifId:'a',toMotifId:'b',startTime:2,duration:2,behavior:'morph',curve:'linear',preserve:[]}]}};
+ c.preparePlan(publication.performancePlan,new Map([['a',{visualTuning:{wormholeSpeed:.1,transitionSpeed:0}}],['b',{visualTuning:{wormholeSpeed:2,transitionSpeed:0}}]]));
+ c.step(3,false,0,null,true,true);near(c.state.visualTuning.wormholeSpeed,2.55);
+ const token=c.state.activeVisualTransitionId;c.step(3.2,false,.2,3,false,false);assert.notEqual(c.state.visualTuning.wormholeSpeed,2.55);
+ c.step(3,false,0,3.2,true,true);near(c.state.visualTuning.wormholeSpeed,2.55);assert.equal(c.state.activeVisualTransitionId,token);
+ c.step(3,false,0,3,false,false);near(c.state.visualTuning.wormholeSpeed,2.55);
+ c.step(4,false,1,3,false,false);near(c.state.visualTuning.wormholeSpeed,2);
+});
+
+test('XR partial preset changes cannot bake semantic bloom into a new raw base',()=>{
+ const {WormholeFrameContext}=baseLoad('visuals/WormholeFrameContext.ts'),input=seed('raw');input.policy.semanticResolver=true;
+ const publication=analysis(baseLoad,[{...point(0),preset:'a'},{...point(4),preset:'b'}]),c=new WormholeFrameContext(input);c.prepare(publication);
+ c.choreography={version:1,frames:[{time:0,motifId:'a',actions:{bloom:1},activeOperators:[]},{time:4,motifId:'b',actions:{},activeOperators:[]}],score:{version:1,motifs:[],transitions:[]}};
+ c.preparePlan(publication.performancePlan,new Map([['a',{visualTuning:{wormholeSpeed:1}}],['b',{visualTuning:{wormholeSpeed:2}}]]));
+ c.step(1,false,0,null,false,true);assert.ok(c.state.targetTuning.polygonFlash>input.rawTuning.polygonFlash);
+ c.step(4,false,0,1,true,true);near(c.semanticBase.polygonFlash,input.rawTuning.polygonFlash);near(c.state.visualTuning.polygonFlash,input.rawTuning.polygonFlash);
+ c.step(-.1,false,0,4,true,true);near(c.state.targetTuning.wormholeSpeed,input.rawTuning.wormholeSpeed);
+});

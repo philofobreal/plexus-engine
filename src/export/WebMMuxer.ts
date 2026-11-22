@@ -1,6 +1,22 @@
 import type { EncodedChunkLike, Muxer, MuxerConfig } from './Muxer';
+import { resolveMp4Vp9Color, type Mp4Vp9Color } from './Mp4Vp9Color';
 
-interface WebMMuxerConfig extends MuxerConfig {}
+interface WebMMuxerConfig extends MuxerConfig {
+    vp9HighPrecision?: boolean;
+    rewriteHeader?: (header: Uint8Array) => void;
+}
+
+const webmPrimaries: Readonly<Record<string, number>> = {
+    bt709: 1, bt470bg: 5, smpte170m: 6, bt2020: 9, smpte432: 12,
+};
+const webmTransfer: Readonly<Record<string, number>> = {
+    bt709: 1, smpte170m: 6, linear: 8, 'iec61966-2-1': 13, smpte2084: 16, 'arib-std-b67': 18,
+};
+const webmMatrix: Readonly<Record<string, number>> = {
+    rgb: 0, bt709: 1, bt470bg: 5, smpte170m: 6, 'bt2020-ncl': 9,
+};
+
+type Vp9DecoderConfig = Pick<VideoDecoderConfig, 'codec' | 'colorSpace'>;
 
 export class WebMMuxer implements Muxer {
     private readonly clusters: Uint8Array[] = [];
@@ -12,12 +28,21 @@ export class WebMMuxer implements Muxer {
     private readonly fps: number;
     private readonly codecId: string;
     private readonly sampleRate: number;
+    private readonly vp9HighPrecision: boolean;
+    private videoColor?: Mp4Vp9Color & { matrix?: number; range?: number };
     private hasAudio: boolean;
     private readonly onChunk?: (chunk: Uint8Array) => void;
+    private readonly rewriteHeader?: (header: Uint8Array) => void;
     private headerEmitted = false;
     private clusterTimecode = 0;
     private clusterOpen = false;
     private durationMs = 0;
+    private audioHead: Uint8Array;
+    private audioConfigReady: boolean;
+    private audioEndUs: number | null = null;
+    private pendingAudio: EncodedChunkLike | null = null;
+    private readonly pendingClusters: Uint8Array[] = [];
+    private pendingClusterBytes = 0;
 
     constructor(config: WebMMuxerConfig) {
         this.width = config.width;
@@ -25,15 +50,49 @@ export class WebMMuxer implements Muxer {
         this.fps = config.fps;
         this.codecId = config.codecId;
         this.sampleRate = config.sampleRate;
+        this.vp9HighPrecision = config.vp9HighPrecision === true && config.codecId === 'V_VP9';
         this.hasAudio = config.hasAudio;
         this.onChunk = config.onChunk;
+        this.rewriteHeader = config.rewriteHeader;
+        this.audioHead = createOpusHead(config.sampleRate);
+        this.audioConfigReady = !config.hasAudio;
     }
 
     enableAudio(): void {
+        if (this.headerEmitted) throw new Error('Audio cannot be enabled after the WebM header.');
         this.hasAudio = true;
+        this.audioConfigReady = false;
     }
 
-    addVideoChunk(chunk: EncodedChunkLike): void {
+    setAudioConfig(description?: ArrayBuffer | ArrayBufferView): void {
+        if (this.audioConfigReady && this.hasAudio) return;
+        if (description) {
+            const bytes = ArrayBuffer.isView(description) ? new Uint8Array(description.buffer, description.byteOffset, description.byteLength) : new Uint8Array(description);
+            if (bytes.length !== 19 || new TextDecoder().decode(bytes.subarray(0, 8)) !== 'OpusHead' || bytes[8] !== 1 || bytes[9] !== 2 || bytes[18] !== 0)
+                throw new Error('Unsupported Opus decoder configuration.');
+            this.audioHead = bytes.slice();
+        }
+        this.audioConfigReady = true;
+        this.emitHeader();
+    }
+
+    setAudioEndTime(timeUs: number): void {
+        if (!Number.isFinite(timeUs) || timeUs < 0) throw new Error('Invalid WebM audio boundary.');
+        this.audioEndUs = timeUs;
+    }
+
+    private get codecDelayUs(): number { return new DataView(this.audioHead.buffer, this.audioHead.byteOffset).getUint16(10, true) * 1_000_000 / 48_000; }
+
+    addVideoChunk(chunk: EncodedChunkLike, decoderConfig?: Vp9DecoderConfig): void {
+        if (this.vp9HighPrecision && !this.videoColor) {
+            const space = decoderConfig?.colorSpace;
+            this.videoColor = {
+                ...resolveMp4Vp9Color(decoderConfig),
+                matrix: space?.matrix && Object.hasOwn(webmMatrix, space.matrix) ? webmMatrix[space.matrix] : undefined,
+                range: typeof space?.fullRange === 'boolean' ? (space.fullRange ? 2 : 1) : undefined,
+            };
+            this.emitHeader();
+        }
         const data = new Uint8Array(chunk.byteLength);
         chunk.copyTo(data);
 
@@ -49,24 +108,40 @@ export class WebMMuxer implements Muxer {
     }
 
     addAudioChunk(chunk: EncodedChunkLike): void {
+        if (!this.audioConfigReady) this.setAudioConfig();
+        if (this.pendingAudio) this.appendAudioChunk(this.pendingAudio, false);
+        this.pendingAudio = chunk;
+    }
+
+    private appendAudioChunk(chunk: EncodedChunkLike, last: boolean): void {
         const data = new Uint8Array(chunk.byteLength);
         chunk.copyTo(data);
 
         const timeMs = Math.round(chunk.timestamp / 1000);
         const durationMs = Math.max(1, Math.round((chunk.duration || 0) / 1000));
-        this.durationMs = Math.max(this.durationMs, timeMs + durationMs);
+        this.durationMs = Math.max(this.durationMs, Math.min(this.audioEndUs ?? Infinity,
+            chunk.timestamp + durationMs * 1000 - this.codecDelayUs) / 1000);
 
         if (!this.clusterOpen || timeMs - this.clusterTimecode > 30_000) {
             this.startCluster(timeMs);
         }
 
-        this.currentClusterBlocks.push(ebmlElement(0xA3, this.createSimpleBlock(2, timeMs - this.clusterTimecode, false, data)));
+        const excessUs = last && this.audioEndUs !== null ? Math.max(0, chunk.timestamp + (chunk.duration ?? 0) - this.codecDelayUs - this.audioEndUs) : 0;
+        const block = this.createSimpleBlock(2, timeMs - this.clusterTimecode, excessUs === 0, data);
+        if (excessUs > 0) {
+            const padding = new Uint8Array(8);
+            new DataView(padding.buffer).setBigInt64(0, BigInt(Math.round(excessUs * 1000)), false);
+            this.currentClusterBlocks.push(ebmlElement(0xA0, concatBytes(ebmlElement(0xA1, block), ebmlElement(0x75A2, padding))));
+        } else this.currentClusterBlocks.push(ebmlElement(0xA3, block));
     }
 
     finalize(): Blob {
+        if (this.pendingAudio) { this.appendAudioChunk(this.pendingAudio, true); this.pendingAudio = null; }
+        if (this.hasAudio && !this.audioConfigReady) throw new Error('No audio codec configuration was received.');
         this.closeCurrentCluster();
         if (this.onChunk) {
             this.emitHeader();
+            this.rewriteHeader?.(this.createHeader());
             return new Blob([], { type: 'video/webm' });
         }
         const parts: BlobPart[] = [
@@ -98,7 +173,7 @@ export class WebMMuxer implements Muxer {
             ebmlStringElement(0x4D80, 'Plexus Engine'),
             ebmlStringElement(0x5741, 'Plexus Engine Export Worker')
         ];
-        if (!this.onChunk) {
+        if (!this.onChunk || this.rewriteHeader) {
             baseInfo.splice(1, 0, ebmlFloatElement(0x4489, this.durationMs));
         }
         return concatBytes(...baseInfo);
@@ -110,10 +185,16 @@ export class WebMMuxer implements Muxer {
             ebmlUIntElement(0x73C5, this.videoTrackNumber),
             ebmlUIntElement(0x83, 1),
             ebmlStringElement(0x86, this.codecId),
-            ebmlFloatElement(0x23E383, 1_000_000_000 / this.fps),
+            ebmlUIntElement(0x23E383, Math.max(1, Math.round(1_000_000_000 / this.fps))),
             ebmlElement(0xE0, concatBytes(
                 ebmlUIntElement(0xB0, this.width),
-                ebmlUIntElement(0xBA, this.height)
+                ebmlUIntElement(0xBA, this.height),
+                ...(this.videoColor ? [ebmlElement(0x55B0, concatBytes(
+                    ...(this.videoColor.matrix !== undefined ? [ebmlUIntElement(0x55B1, this.videoColor.matrix)] : []),
+                    ...(this.videoColor.range !== undefined ? [ebmlUIntElement(0x55B9, this.videoColor.range)] : []),
+                    ebmlUIntElement(0x55BB, webmPrimaries[this.videoColor.primaries]),
+                    ebmlUIntElement(0x55BA, webmTransfer[this.videoColor.transfer])
+                ))] : [])
             ))
         ));
 
@@ -124,11 +205,11 @@ export class WebMMuxer implements Muxer {
             ebmlUIntElement(0x73C5, 2),
             ebmlUIntElement(0x83, 2),
             ebmlStringElement(0x86, 'A_OPUS'),
-            ebmlUIntElement(0x56AA, 80_000_000),
+            ebmlUIntElement(0x56AA, Math.round(this.codecDelayUs * 1000)),
             ebmlUIntElement(0x56BB, 80_000_000),
-            ebmlElement(0x63A2, createOpusHead(this.sampleRate)),
+            ebmlElement(0x63A2, this.audioHead),
             ebmlElement(0xE1, concatBytes(
-                ebmlFloatElement(0xB5, this.sampleRate),
+                ebmlFloatElement(0xB5, new DataView(this.audioHead.buffer, this.audioHead.byteOffset).getUint32(12, true) || this.sampleRate),
                 ebmlUIntElement(0x9F, 2)
             ))
         ));
@@ -159,23 +240,34 @@ export class WebMMuxer implements Muxer {
         this.currentClusterBlocks = [];
         this.clusterOpen = false;
         if (this.onChunk) {
-            this.onChunk(clusterBytes);
+            if (!this.headerEmitted) {
+                this.pendingClusterBytes += clusterBytes.byteLength;
+                if (this.pendingClusterBytes > 16 * 1024 * 1024) throw new Error('Track configuration did not arrive within the WebM header buffer budget.');
+                this.pendingClusters.push(clusterBytes);
+            } else this.onChunk(clusterBytes);
             return;
         }
         this.clusters.push(clusterBytes);
     }
 
     private emitHeader(): void {
-        if (!this.onChunk || this.headerEmitted) return;
-        const headerBytes = concatBytes(
+        if (!this.onChunk || this.headerEmitted || (this.hasAudio && !this.audioConfigReady)
+            || (this.vp9HighPrecision && !this.videoColor)) return;
+        this.headerEmitted = true;
+        this.onChunk(this.createHeader());
+        for (const cluster of this.pendingClusters) this.onChunk(cluster);
+        this.pendingClusters.length = 0;
+        this.pendingClusterBytes = 0;
+    }
+
+    private createHeader(): Uint8Array {
+        return concatBytes(
             ebmlElement(0x1A45DFA3, this.createEbmlHeader()),
             ebmlId(0x18538067),
             unknownSizeBytes(8),
             ebmlElement(0x1549A966, this.createInfo()),
             ebmlElement(0x1654AE6B, this.createTracks())
         );
-        this.headerEmitted = true;
-        this.onChunk(headerBytes);
     }
 }
 

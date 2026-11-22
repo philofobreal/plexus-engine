@@ -8,8 +8,11 @@
 
 import * as THREE from 'three';
 import type { AudioEngine } from '../audio/AudioEngine';
-import { buildRhythmChart, buildRhythmMusicalRolePlan, DEFAULT_RHYTHM_GAME_CONFIG, RhythmGameSession, scoreRank, type RhythmGameConfig, type RhythmNote, type RhythmRoleSection } from '../gameplay';
+import { buildRhythmChart, buildRhythmChartWithDiagnostics, buildRhythmMusicalRolePlan, rhythmCharacterSections, DEFAULT_RHYTHM_GAME_CONFIG, RhythmGameSession, scoreRank, type RhythmGameConfig, type RhythmNote, type RhythmRoleSection, type RhythmChartSource, type RhythmChartDiagnostics } from '../gameplay';
 import { State } from '../state/store';
+import { measureRhythmAttention } from '../gameplay/RhythmLocalAttention';
+import { selectRhythmEvents } from '../gameplay/RhythmEventSource';
+import { instrumentSvg } from '../presentation/InstrumentDesign';
 import { detectImmersiveVrSupport, type ImmersiveVrSupport } from './runtime/XrCapabilityDetector';
 import { XrInputAdapter, type ControllerHand } from './runtime/XrInputAdapter';
 import { applyConservativeFoveation, applyTargetFrameRate } from './runtime/XrPerformanceProfile';
@@ -69,6 +72,16 @@ function formatTime(seconds: number): string {
 
 const EMPTY_SAMPLES: readonly number[] = [];
 
+function chartSource(analysis: VisualAnalysisSnapshot, profile?: string): RhythmChartSource {
+    const selected = selectRhythmEvents(analysis.events, analysis.duration, profile, analysis.trackAnalysis.rhythmOnsets, analysis.trackAnalysis.featureClock);
+    return { events: selected.events, eventSource: selected.info, durationSec: analysis.duration, beats: analysis.trackAnalysis.beats,
+        ...(selected.info.kind === 'grid-independent-percussive' ? { attentionBudgetEvents: analysis.events } : {}),
+        barStarts: analysis.trackAnalysis.barStarts, timingConfidence: analysis.trackAnalysis.timingConfidence?.overall,
+        performancePlan: analysis.performancePlan, sectionStarts: analysis.trackAnalysis.sections.map(section => section.start),
+        sections: analysis.trackAnalysis.sections,
+        attention: measureRhythmAttention(selected.events, analysis.duration, analysis.frames, analysis.sampleRate, analysis.hopSize) };
+}
+
 export class XrAppController {
     private readonly engine: AudioEngine;
     private readonly runtime: XrRuntime;
@@ -100,6 +113,10 @@ export class XrAppController {
     private readonly settingsStore: XrSettingsStore;
     private published: PublishedAnalysis | null = null;
     private preparedPlan: PreparedPlan | null = null;
+    private chartDiagnostics: RhythmChartDiagnostics | null = null;
+    private chartSummary = '';
+    private analysisBackendSummary = '';
+    private chartDetails = '';
     /** The current track's section timeline still has to reach the scene (set by whichever compose publishes first). */
     private sectionTimelinePending = false;
     private disposed = false;
@@ -123,6 +140,9 @@ export class XrAppController {
     private menuOpen = false;
     /** The panel is placed in front of the head on the next tracked frame. */
     private menuPlacementPending = false;
+    private menuCameraAspect = 0;
+    private menuCameraFov = 0;
+    private menuCameraZoom = 0;
     /** The hand that last pulled its trigger leads hovering. */
     private menuHand: ControllerHand = 'right';
     private readonly menuHits: Record<ControllerHand, string | null> = { left: null, right: null };
@@ -179,6 +199,12 @@ export class XrAppController {
         this.settingsStore = options.settingsStore ?? MEMORY_ONLY_SETTINGS_STORE;
         // Normalized again: an injected store may predate newer setting groups.
         this.settings = normalizeXrSettings(this.settingsStore.load());
+        this.engine.setAnalyzerBackend?.(this.settings.system.analysisBackend ?? 'auto');
+        this.engine.onAnalysisBackend = info => {
+            this.analysisBackendSummary = info ? `FFT ${info.used === 'wasm' ? 'WASM' : 'TypeScript'}${info.fallback ? ' (fallback)' : ''}` : '';
+            if (info) this.overlay.dataset.xrAnalysisBackend = `${info.used}${info.fallback ? ':' + info.fallback : ''}`;
+            else delete this.overlay.dataset.xrAnalysisBackend;
+        };
         this.diagnosticsShown = this.diagnostics;
         this.runtime.measureFrameCost = this.diagnostics;
         this.playProfile = resolvePlayFromSettings(this.settings);
@@ -241,6 +267,8 @@ export class XrAppController {
         this.capabilityEl = dom.capabilityEl;
         this.enterVrButton = dom.enterVrButton;
         this.previewButton = dom.previewButton;
+        this.applyHudStyle();
+        this.scene.setMusicDisplay?.(this.settings.appearance.musicDisplay);
         dom.onGameMenu = () => this.toggleGameMenu();
         // An off-thread background finishing a frame while paused needs one more desktop frame.
         this.scene.onBackgroundFrame = () => this.runtime.invalidate();
@@ -271,11 +299,13 @@ export class XrAppController {
             this.published = { events: State.events, frames: State.frames, trackAnalysis: State.trackAnalysis,
                 sampleRate: State.sampleRate, hopSize: State.hopSize, bpm: State.bpm, duration: State.duration };
             this.preparedPlan = null;
+            this.clearChartDiagnostics();
             this.sectionTimelinePending = true;
             await this.composeChoreography(this.loadGeneration, true);
         };
         this.engine.onAnalysisError = (message) => {
             if (this.disposed) return;
+            this.clearChartDiagnostics();
             this.loading = false;
             this.showError(`Analysis failed: ${message}`);
             this.progressEl.textContent = '';
@@ -310,13 +340,11 @@ export class XrAppController {
         if (this.disposed || generation !== this.loadGeneration || !this.loading) return;
         // One offline plan, passed as plain data to both gameplay and the optional background.
         const analysis: VisualAnalysisSnapshot = { ...published, performancePlan: prepared.plan };
-        const chart = buildRhythmChart(
-            { events: analysis.events, durationSec: analysis.duration, beats: analysis.trackAnalysis.beats,
-                barStarts: analysis.trackAnalysis.barStarts, timingConfidence: analysis.trackAnalysis.timingConfidence?.overall,
-                performancePlan: analysis.performancePlan, sectionStarts: analysis.trackAnalysis.sections.map(section => section.start) },
-            // Chart-defining fields are never player settings: note speed and saber length leave the chart unchanged.
-            DEFAULT_RHYTHM_GAME_CONFIG, settings
-        );
+        // Detailed accounting is opt-in, through exactly the same pure chart pipeline.
+        const source = chartSource(analysis, settings.chartProfile);
+        const detailed = this.diagnostics ? buildRhythmChartWithDiagnostics(source, DEFAULT_RHYTHM_GAME_CONFIG, settings) : null;
+        const chart = detailed?.chart ?? buildRhythmChart(source, DEFAULT_RHYTHM_GAME_CONFIG, settings);
+        this.setChartDiagnostics(detailed?.diagnostics ?? null, prepared.plan.cueAlignmentReport);
         this.preparedPlan = prepared;
         // Roles and chart publish under the same generation guard. Never reuse a stale sidecar.
         this.haloChart = chart;
@@ -341,6 +369,11 @@ export class XrAppController {
         this.trackInfoEl.textContent =
             `BPM ${Math.round(State.bpm)} - Duration ${formatTime(State.duration)} - ${chart.length} notes - ` +
             `${chart.filter(n => n.cutDirection && n.cutDirection !== 'any').length} arrows - ${chart.filter(n => n.pairId).length / 2} pairs`;
+        if (settings.chartProfile === 'musical-v1') {
+            const hasContext = rhythmCharacterSections(analysis.trackAnalysis.sections, analysis.duration).length > 0;
+            this.trackInfoEl.textContent += hasContext ? ' - Musical / Guarded' : ' - Classic fallback / Guarded';
+            if (!hasContext) this.progressEl.textContent += ' Musical profile needs complete sections; using Classic patterns with Guarded movement.';
+        }
         if (this.diagnostics) {
             this.overlay.dataset.xrScore = JSON.stringify({ confidence: analysis.trackAnalysis.timingConfidence,
                 sections: analysis.trackAnalysis.sections.map(section => [section.start, section.label]),
@@ -365,6 +398,8 @@ export class XrAppController {
         if (this.disposed) return;
         this.settings = settings;
         this.settingsStore.save(settings);
+        this.engine.setAnalyzerBackend?.(settings.system.analysisBackend ?? 'auto');
+        if (scope === 'analysis') return; // Next load only: no background rebuild, chart or clock change.
         if (scope === 'presentation') this.applyPresentation();
         else if (scope === 'session') this.applySessionConfig();
         else {
@@ -399,6 +434,7 @@ export class XrAppController {
      * regenerated from the captured analysis: no re-analysis, reload or new AudioEngine state.
      */
     private regenerateChart(): void {
+        this.clearChartDiagnostics();
         if (!this.published) return;
         this.pauseGame();
         this.engine.stop(true);
@@ -419,6 +455,8 @@ export class XrAppController {
 
     /** Presentation only: never touches the chart, plan, score or playback. */
     private applyPresentation(): void {
+        this.scene.setMusicDisplay?.(this.settings.appearance.musicDisplay);
+        this.applyHudStyle();
         this.scene.setNoteDesign(this.settings.appearance.noteDesign);
         this.scene.setCockpitSettings?.(this.settings.appearance.cockpit, this.settings.appearance.cockpitTitle);
         this.scene.setSpiralDirection(this.settings.appearance.spiralDirection);
@@ -432,6 +470,15 @@ export class XrAppController {
         void Promise.all([pipeline, background]).then(() => this.runtime.invalidate())
             .catch(error => this.handleWormholeError(error));
         this.runtime.invalidate();
+    }
+
+    private applyHudStyle(): void {
+        const style = this.settings.appearance.hudStyle ?? 'classic';
+        // Additive presentation capability: older embedded scene adapters keep their current look.
+        this.scene.setHudStyle?.(style); this.menuPanel.setHudStyle?.(style);
+        this.drawer.root.dataset.hudStyle = style;
+        this.drawer.panel.style.backgroundImage = style === 'angular' || style === 'orbital'
+            ? `url("data:image/svg+xml,${encodeURIComponent(instrumentSvg(style))}")` : '';
     }
 
     /** Diagnostics are on when the player switched them on, or `?xrDiagnostics=1` forced them. */
@@ -465,12 +512,49 @@ export class XrAppController {
         if (this.diagnostics === this.diagnosticsShown) return;
         this.diagnosticsShown = this.diagnostics;
         this.runtime.measureFrameCost = this.diagnostics;
-        this.backgroundDiagnostics.clear();
         this.diagnosticPathRevision = -1;
         this.diagnosticBackgroundMs = -1;
         delete this.overlay.dataset.xrTrackPath;
         delete this.overlay.dataset.xrBackgroundMs;
+        this.clearChartDiagnostics();
+        // Explicit UI transition only: reuse captured analysis/plan, never reset playback or DSP.
+        if (this.diagnostics && !this.loading && this.published && this.preparedPlan) {
+            const result = buildRhythmChartWithDiagnostics(chartSource({ ...this.published, performancePlan: this.preparedPlan.plan }, this.settings.generation.chartProfile),
+                DEFAULT_RHYTHM_GAME_CONFIG, this.settings.generation);
+            this.setChartDiagnostics(result.diagnostics);
+        }
+    }
+
+    private clearChartDiagnostics(): void {
+        this.setChartDiagnostics(null);
+        // A new chart cannot inherit a measurement made under another track/setup.
+        this.backgroundDiagnostics.clear();
         delete this.overlay.dataset.xrBackgroundStages;
+        delete this.overlay.dataset.xrScore;
+    }
+
+    private setChartDiagnostics(report: RhythmChartDiagnostics | null, alignment = this.preparedPlan?.plan.cueAlignmentReport): void {
+        this.chartDiagnostics = report;
+        const structure = report ? this.published?.trackAnalysis.structureInterpretation : undefined;
+        this.chartSummary = report ? `Chart: ${report.retainedEvents}/${report.sourceEvents} events - ${report.notes} notes (L${report.hands.left}/R${report.hands.right})` : '';
+        this.chartDetails = report ? `${this.chartSummary}\nSkipped ${report.skippedEvents}; revoiced ${report.revoicedNotes} notes.\n` +
+            Object.entries(report.rejected).map(([reason, count]) => `${reason}: ${count}`).join(' · ') : '';
+        if (report?.attention) this.chartDetails += `\nLocal attention: ${report.attention.mode}; ${report.attention.selected}/${report.attention.candidates} candidates before movement${report.attention.budgetSource ? `; budget: ${report.attention.budgetSource}` : ''}.`;
+        if (report?.eventSource) this.chartDetails += `\nEvent source: ${report.eventSource.kind}; ${report.eventSource.addedEvents} additional measured peaks${report.eventSource.fallbackReason ? `; ${report.eventSource.fallbackReason}` : ''}.`;
+        if (structure) {
+            const form = `Structure: ${structure.changedSections}/${structure.decisions.length} labels updated from measured context`;
+            this.chartSummary += ` - structure ${structure.changedSections}/${structure.decisions.length}`;
+            this.chartDetails += `\n${form}`;
+            this.overlay.dataset.xrStructure = JSON.stringify({ version: structure.version, changedSections: structure.changedSections, sections: structure.decisions.length });
+        } else delete this.overlay.dataset.xrStructure;
+        if (report && alignment) {
+            this.chartDetails += `
+Automation: ${alignment.publishedPoints}/${alignment.proposedPoints} cue placements; automatic preset bases arrive at cues.`;
+            this.overlay.dataset.xrAutomation = JSON.stringify({ proposed: alignment.proposedPoints, published: alignment.publishedPoints });
+        } else delete this.overlay.dataset.xrAutomation;
+        this.drawer.chartDiagnosticsEl.textContent = this.chartDetails;
+        if (report) this.overlay.dataset.xrChartSelection = JSON.stringify({ ...report, decisions: undefined });
+        else delete this.overlay.dataset.xrChartSelection;
     }
 
     private updateWormholeAnalysis(analysis: VisualAnalysisSnapshot | null): void {
@@ -533,6 +617,7 @@ export class XrAppController {
             this.loading = true;
             this.published = null;
             this.preparedPlan = null;
+            this.clearChartDiagnostics();
             this.haloChart = [];
             this.applyNoteHalos(true);
             this.session.clear();
@@ -747,8 +832,11 @@ export class XrAppController {
                 this.copyToClipboard(settingsReport(this.settings, this.trackTitleEl.textContent ?? ''), 'Settings');
                 return;
             case 'copy-diagnostics':
-                if (this.backgroundDiagnostics.summary) {
-                    this.copyToClipboard(diagnosticsReport(this.backgroundDiagnostics.summary, this.settings, this.trackTitleEl.textContent ?? ''), 'Diagnostics + settings');
+                if (this.diagnostics && (this.backgroundDiagnostics.summary || this.chartDiagnostics)) {
+                    this.copyToClipboard(diagnosticsReport(this.backgroundDiagnostics.summary, this.settings,
+                        this.trackTitleEl.textContent ?? '', this.chartDiagnostics ?? undefined,
+                        this.chartDiagnostics ? this.published?.trackAnalysis.structureInterpretation : undefined,
+                        this.chartDiagnostics ? this.preparedPlan?.plan.cueAlignmentReport : undefined), 'Diagnostics + settings');
                 }
                 return;
         }
@@ -801,11 +889,14 @@ export class XrAppController {
         this.runtime.renderer.domElement.dataset.menuHover = 'false';
     }
 
-    /** On the desktop the panel floats in front of the page camera (the same distance as in VR). */
+    /** On the desktop the panel fits the camera's viewport, including portrait windows. */
     private placeMenuForDesktop(): void {
         const camera = this.runtime.camera;
         camera.updateMatrixWorld();
         this.menuPanel.placeForCamera(camera);
+        this.menuCameraAspect = camera.aspect;
+        this.menuCameraFov = camera.fov;
+        this.menuCameraZoom = camera.zoom;
         this.menuPlacementPending = false;
     }
 
@@ -818,6 +909,8 @@ export class XrAppController {
             results: state === 'finished' ? menuResults(this.session.getSnapshot()) : null,
             input: this.runtime.isPresenting() ? 'vr' : 'desktop',
             ...(this.diagnostics && this.backgroundDiagnostics.summary ? { diagnostics: this.backgroundDiagnostics.summary } : {}),
+            ...(this.diagnostics && (this.chartSummary || this.analysisBackendSummary) ? { chartDiagnostics:
+                [this.analysisBackendSummary, this.chartSummary].filter(Boolean).join(' | ') } : {}),
             ...(this.copyNotice ? { notice: this.copyNotice } : {}) };
     }
 
@@ -828,6 +921,11 @@ export class XrAppController {
      */
     private updateMenu(frame: XRFrame | null): void {
         if (!this.runtime.isPresenting()) {
+            const camera = this.runtime.camera;
+            if (camera.aspect !== this.menuCameraAspect || camera.fov !== this.menuCameraFov || camera.zoom !== this.menuCameraZoom) {
+                this.placeMenuForDesktop();
+                this.desktopPointerMoved = true;
+            }
             if (this.desktopPointerMoved) {
                 this.desktopPointerMoved = false;
                 let hover: string | null = null;
@@ -1008,6 +1106,7 @@ export class XrAppController {
     }
 
     dispose(): void {
+        this.clearChartDiagnostics();
         if (this.disposed) return;
         this.disposed = true;
         this.loadGeneration++;
@@ -1019,6 +1118,7 @@ export class XrAppController {
         this.desktopInput.dispose();
         this.engine.onProgress = undefined;
         this.engine.onAnalysisComplete = undefined;
+        this.engine.onAnalysisBackend = undefined;
         this.engine.onAnalysisError = undefined;
         this.runtime.setUpdateCallback(null);
         this.runtime.onSessionStart = null;

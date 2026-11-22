@@ -3,11 +3,36 @@
 <h2>Studio/MVP Wormhole backend gate</h2><p>Same resolved input. Left: p5 reference. Right: shared WebGL. Fixed song time: 3 s.</p>
 <button id="loss" disabled>Lose WebGL context and verify fallback</button><section id="views"></section>
 <button id="profile" disabled>Measure MVP render paths</button><pre id="profile-result">Performance not measured yet.</pre><div id="host"></div><pre id="result">Preparing…</pre>
+<h2>WH-06a exact source (export integration follows)</h2>
+<p>This checks full-size source images, not an encoded video. Expect PASS for every fixed quality/clock gate.
+The two 4K sample pairs should retain the same shape, gradients and detail. PNG links download the full image; gallery previews are reduced.</p>
+<button id="exact" disabled>Validate exact 720p / 4K source frames</button><pre id="exact-result">Run the exact source check after the preview checks finish.</pre>
+<section id="exact-views"></section>
+<h2>WH-06b actual WebM / MP4 export</h2><p>Runs short encoded jobs, exact frame IDs, sound and cleanup checks. Downloads are test artifacts; this is not a complete-song or physical-mobile qualification.</p><button id="export-test">Validate Economy + Turbo export</button><pre id="export-result">Not run.</pre>
 <script type="module">
 import p5 from 'p5';
+import { ALL_FORMATS, BlobSource, CanvasSink, EncodedPacketSink, Input, Output, BufferTarget, WebMOutputFormat, Mp4OutputFormat, EncodedVideoPacketSource, EncodedPacket } from 'mediabunny';
+import { WebCodecsBackend } from '../../src/export/WebCodecsBackend.ts';
+import Mp4Worker from '../../src/export/mp4-export.worker.ts?worker';
+import { TemporalFragmentationEffect } from '../../src/visuals/TemporalFragmentationEffect.ts';
+import { copyWormholeHostFrame } from '../../src/visuals/VisualFramePreparation.ts';
+import HostWorker from '../../src/visuals/wormholeHostRender.worker.ts?worker';
+import StableMaterialWorker from '../../research/export/stable-material.worker.ts?worker';
+import PairedEncoderWorker from '../../research/export/paired-encoder.worker.ts?worker';
+import NativePacketWorker from '../../research/export/native-packet.worker.ts?worker';
+import CodecIsolationWorker from '../../research/export/codec-isolation.mjs?worker';
+import {copyInspectionPacket,decodeInspectionPackets,inspectionVp9Color} from '../../research/export/codec-isolation.mjs';
+import { WormholeHostRenderSession } from '../../src/visuals/WormholeHostRenderSession.ts';
+import { Canvas2DRendererBackend } from '../../src/visuals/Canvas2DRendererBackend.ts';
+import { compareRgba } from '../../research/export/wormhole-quality.mjs';
+import { WormholeHostExactSource } from '../../src/visuals/WormholeHostExactSource.ts';
+import { compareTemporal } from '../../research/export/wormhole-quality.mjs';
 import { WormholeHostWorkerSource } from '../../src/visuals/WormholeHostWorkerSource.ts';
 import { WormholeFrameContext } from '../../src/visuals/WormholeFrameContext.ts';
 import { WormholeRasterPass } from '../../src/visuals/WormholeRasterPass.ts';
+import { P5RenderTargetCompositor } from '../../src/visuals/P5RenderTargetCompositor.ts';
+import { Particle } from '../../src/visuals/Particle.ts';
+import { requestVisualModeChange } from '../../src/state/visualModeTransition.ts';
 import { P5RendererBackend } from '../../src/visuals/P5RendererBackend.ts';
 import { cloneDefaultVisualTuning } from '../../src/config/visualTuning.ts';
 import { defaultAdvancedBoosts } from '../../src/config/metaTuningBoost.ts';
@@ -17,9 +42,10 @@ import { PostFxPipeline } from '../../src/visuals/PostFxPipeline.ts';
 import { VisualDirectorFSM } from '../../src/visuals/VisualDirectorFSM.ts';
 import { State } from '../../src/state/store.ts';
 const result=document.querySelector('#result'), rows=[], contexts=[], graphics=[], canvases=[];
-let fixtureP, hostP, lossCase, pass, invalidations=0;
+let fixtureP, hostP, lossCase, pass, invalidations=0,exportAutomation=null;
+const exactUrls=[];let exactRun=null,stableMaterialExperiment=false;
 const hostQuality={compactMaterialPreview:false,pixelRatioCap:1,maxBackingLongEdge:1920,wormholeRenderer:'webgl'};
-let hostSize={width:320,height:180},profileClockStart=null,profileSource=null;
+let hostSize={width:320,height:180},profileClockStart=null,profileSource=null,fixedLiveTime=null,positionChanged=null;
 const raw={...cloneDefaultVisualTuning(),wormholeNebulaAmount:.32,wormholeNebulaDetail:.4,wormholeNebulaBloom:.3,
  wormholeNebulaWeave:.35,wormholeGrainDensity:.1,wormholeSpiral:.4,wormholeSpiralDirection:-1,
  wormholeWarp:.1,wormholeCurve:0,wormholePathBend:0,wormholeJitter:0,wormholeOpticsEnabled:1,wormholeWall:.2,
@@ -50,13 +76,54 @@ try{
  const workerContext=state(raw),workerReference=gfx(320,180,1),workerOutput=gfx(320,180,1);
  workerContext.identity.draw(new P5RendererBackend(workerReference,false),[],[]);
  const standaloneWorker=new WormholeHostWorkerSource(()=>{}),workerTarget=new P5RendererBackend(workerOutput,false);
- for(let i=0;i<120&&!standaloneWorker.rasterKind.startsWith('offscreen-webgl');i++){
+ for(let i=0;i<120&&!standaloneWorker.rasterKind.startsWith('offscreen-gpu-material');i++){
   standaloneWorker.draw(workerContext.state,workerTarget,0,false);await new Promise(requestAnimationFrame);
  }
  standaloneWorker.draw(workerContext.state,workerTarget,0,false);
  const workerCompare=compare(pixels(workerReference),pixels(workerOutput));
- rows.push({case:'resolved worker bitmap parity',raster:standaloneWorker.rasterKind,...workerCompare,pass:standaloneWorker.rasterKind==='offscreen-webgl'&&workerCompare.meanAbsoluteError<=.025&&workerCompare.changedFraction<=.08});
+ rows.push({case:'resolved worker bitmap parity',raster:standaloneWorker.rasterKind,...workerCompare,pass:standaloneWorker.rasterKind==='offscreen-gpu-material'&&workerCompare.meanAbsoluteError<=.025&&workerCompare.changedFraction<=.08});
  standaloneWorker.dispose();
+
+ // Actual production session against a separately rendered Canvas reference. Fixed gates from WH-01.
+ for(const [name,density,transparent,amount,display] of [
+  ['GPU material',1,false,.65,false],['GPU alpha',1,true,.65,false],
+  ['GPU high density',1.5,false,.65,false],['GPU material Off',1,false,0,false],
+  ['GPU foreground',1,false,.65,true],['GPU foreground alpha',1,true,.65,true],
+  ['GPU 1080 layout',.5,false,.65,false],['GPU 1080 layout alpha',.5,true,.65,true]]) {
+  const logicalWidth=name.includes('1080')?1920:320,logicalHeight=logicalWidth*9/16;
+  const c=state({...raw,wormholeWall:0,wormholeOpticsEnabled:0,wormholeNebulaAmount:amount,...(name.includes('1080')?{wormholeNebulaDetail:.8}:{})});
+  const signal={...c.state.currentFrame,e:.7,eRatio:.9,subEnergy:.6,bassEnergy:.5,subFlux:.3,bassFlux:.2,
+   perceptualSpectrum:Array.from({length:24},(_,i)=>.5+.2*Math.sin(i))};
+  Object.assign(c.state.currentFrame,signal);c.state.frames=Array.from({length:400},()=>signal);
+  const musicDisplay=display?{mode:'spectrum',size:.6,opacity:1}:undefined;
+  c.identity.setMusicDisplay(musicDisplay);c.identity.setDepthCue(.6);c.identity.syncPosition(3);
+  const createSurface=(w,h)=>new OffscreenCanvas(w,h);
+  const reference=new Canvas2DRendererBackend(logicalWidth,logicalHeight,createSurface);
+  reference.setPreviewSize(logicalWidth,logicalHeight,density,false,transparent);c.identity.draw(reference,[],[]);
+  const {frames,events,trackAnalysis,sampleRate,hopSize,bpm,...values}=c.state;
+  const session=new WormholeHostRenderSession({frames,events,trackAnalysis,sampleRate,hopSize,bpm});
+  const frame={...values,width:logicalWidth,height:logicalHeight,density,compact:false,depthCue:.6,transparent,
+   skybox:false,reset:true,frameCount:1,musicDisplay};
+  let cpuRasterCalls=0;const previousRaster=Canvas2DRendererBackend.prototype.beginFieldRaster;
+  Canvas2DRendererBackend.prototype.beginFieldRaster=function(...args){cpuRasterCalls++;return previousRaster.apply(this,args);};
+  let rendered;try{rendered=session.render(frame);}finally{Canvas2DRendererBackend.prototype.beginFieldRaster=previousRaster;}
+  const canvas=new OffscreenCanvas(reference.canvas.width,reference.canvas.height);
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(rendered.bitmap,0,0);rendered.bitmap.close();
+  const before=reference.canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+  const after=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+  const quality=compareRgba(new Uint8Array(before.buffer),new Uint8Array(after.buffer),canvas.width,canvas.height);
+  rows.push({case:name,density,raster:rendered.raster,cpuRasterCalls,quality,pass:rendered.raster==='gpu-material'&&cpuRasterCalls===0&&quality.pass});
+  if(name==='GPU foreground alpha'){
+   const extension=session.gpu.gl.getExtension('WEBGL_lose_context');
+   if(!extension)throw Error('Context loss probe unavailable');
+   extension.loseContext();await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);
+   let fallbackCalls=0;Canvas2DRendererBackend.prototype.beginFieldRaster=function(...args){fallbackCalls++;return previousRaster.apply(this,args);};
+   let fallback;try{fallback=session.render({...frame,reset:false});}finally{Canvas2DRendererBackend.prototype.beginFieldRaster=previousRaster;}
+   rows.push({case:'GPU loss compatible worker material',raster:fallback.raster,cpuRasterCalls:fallbackCalls,pass:fallback.raster==='canvas2d'&&fallbackCalls>=3});
+   fallback.bitmap.close();
+  }
+  session.dispose();
+ }
  // One persistent GPU surface also survives a real size/density change.
  State.videoBackplateActive=false;
  const resized=gfx(400,225,1.25), resizeState=state(raw);
@@ -65,7 +132,7 @@ try{
   pass:canvases.length===1&&canvases[0].width===500&&canvases[0].height===281});
 
  // The actual renderer/compositor/post chain, with an injected fixed clock and normal host gains.
- let postCalls=0,directorCalls=0,gainCalls=0;
+ let postCalls=0,directorCalls=0,projectionReads=0,projectionInputs=[];
  const oldPost=PostFxPipeline.prototype.render,oldDirector=VisualDirectorFSM.prototype.update;
  PostFxPipeline.prototype.render=function(...args){postCalls++;return oldPost.apply(this,args);};
  VisualDirectorFSM.prototype.update=function(...args){directorCalls++;return oldDirector.apply(this,args);};
@@ -74,12 +141,18 @@ try{
  State.targetTuning.postFxFragmentAmount=.4;State.visualTuning.postFxFragmentAmount=.4;
  const registry=createDefaultStyleRegistry();registry.forEach(i=>i.syncPosition?.(3));
  hostP=await new Promise(resolve=>startPlexusRenderer('host',{
-  updateDashboard(){},setExportTarget(p){p.noLoop();resolve(p);},getTuningForMorph(tuning){gainCalls++;return tuning;}
- },{getCurrentTime:()=>profileClockStart===null?99:3+(performance.now()-profileClockStart)/1000,addPositionChangedListener(){},addPlaybackEndedListener(){},syncMetronomeState(){}},registry,undefined,
- {getPreviewSize:()=>hostSize,previewQuality:hostQuality,createWormholeWorker:invalidate=>(profileSource=new WormholeHostWorkerSource(invalidate))}));
+  updateDashboard(){},prepareAutomationFrame(){exportAutomation?.();},setExportTarget(p){p.noLoop();resolve(p);},getTuningForMorph(tuning){projectionReads++;projectionInputs.push(JSON.stringify(tuning));return tuning;}
+ },{getCurrentTime:()=>fixedLiveTime??(profileClockStart===null?99:3+(performance.now()-profileClockStart)/1000),addPositionChangedListener(listener){positionChanged=listener;},addPlaybackEndedListener(){},syncMetronomeState(){}},registry,undefined,
+ {getPreviewSize:()=>hostSize,previewQuality:hostQuality,createWormholeWorker:invalidate=>(profileSource=new WormholeHostWorkerSource(invalidate)),createExactWormholeSource:()=>stableMaterialExperiment?new WormholeHostExactSource(()=>new StableMaterialWorker()):new WormholeHostExactSource()}));
  await hostP.redraw();
- async function hostFrame(name){const before=[postCalls,directorCalls,gainCalls];await hostP.redraw();const delta=[postCalls-before[0],directorCalls-before[1],gainCalls-before[2]];
-  rows.push({case:name,postDirectorGainCalls:delta,raster:hostP.canvas.dataset.wormholeRaster,pass:delta.every(n=>n===1)});}
+ // The host hook is a pure projection: reads may occur before and after semantic resolution.
+ // Count actual director/PostFX execution, and prove every projection starts from unchanged raw input.
+ async function hostFrame(name,waitForPair=false){const before=[postCalls,directorCalls,projectionReads],rawBefore=JSON.stringify(State.targetTuning);projectionInputs=[];
+  let draws=0;do{await hostP.redraw();draws++;if(postCalls>before[0])break;await new Promise(requestAnimationFrame);}while(waitForPair&&draws<120);
+  const delta=[postCalls-before[0],directorCalls-before[1],projectionReads-before[2]];
+  const rawUnchanged=JSON.stringify(State.targetTuning)===rawBefore&&projectionInputs.every(value=>value===rawBefore);
+  rows.push({case:name,postDirectorProjectionReads:delta,draws,rawUnchanged,raster:hostP.canvas.dataset.wormholeRaster,
+   pass:delta[0]===1&&delta[1]===draws&&delta[2]>0&&rawUnchanged});}
  await hostFrame('host direct + PostFX');
  State.visualMode='classic';State.visualModeTransition={from:'cosmic-wormhole',to:'classic',startTimeSec:2,durationSec:2,generation:1};
  await hostFrame('host crossfade + PostFX');
@@ -91,16 +164,106 @@ try{
   pass:liveBefore===liveAfter&&exported.elt.width===640&&pixels(exported).some(x=>x>0)});
  delete hostP.__plexusExportTarget;State.isExporting=false;
  State.isPlaying=true;State.visualMode='cosmic-wormhole';State.visualModeTransition=null;hostQuality.wormholeRenderer='offscreen';
- for(let i=0;i<120;i++){await hostP.redraw();await new Promise(requestAnimationFrame);if(hostP.canvas.dataset.wormholeRaster==='offscreen-webgl')break;}
+ for(let i=0;i<120;i++){await hostP.redraw();await new Promise(requestAnimationFrame);if(hostP.canvas.dataset.wormholeRaster==='offscreen-gpu-material')break;}
  await hostFrame('worker live + PostFX');
- rows.push({case:'worker actually active',raster:hostP.canvas.dataset.wormholeRaster,pass:hostP.canvas.dataset.wormholeRaster==='offscreen-webgl'});
+ rows.push({case:'worker actually active',raster:hostP.canvas.dataset.wormholeRaster,pass:hostP.canvas.dataset.wormholeRaster==='offscreen-gpu-material'});
  State.visualMode='classic';State.visualModeTransition={from:'cosmic-wormhole',to:'classic',startTimeSec:98,durationSec:2,generation:2};
- await hostFrame('worker live crossfade + PostFX');
+ await hostFrame('worker live crossfade + PostFX',true);
  State.isExporting=true;State.exportTime=99;hostP.__plexusExportTarget=exported;
  await hostFrame('offscreen selection uses synchronous full-size export');
  rows.push({case:'export never uses preview bitmap',raster:hostP.canvas.dataset.wormholeRaster,pass:hostP.canvas.dataset.wormholeRaster==='compatible'&&exported.elt.width===640});
  delete hostP.__plexusExportTarget;State.isExporting=false;State.isPlaying=false;
+ // WH-05: real worker + real native pools. Frozen targets are paired by identity, not arrival time.
+ const requireGate=(condition,message)=>{if(!condition)throw Error(message);};
+ const originalFreeze=P5RenderTargetCompositor.prototype.freezePairedCounterpart;
+ const originalComposite=P5RenderTargetCompositor.prototype.compositePaired;
+ const originalParticle=Particle.prototype.update,originalGraphics=hostP.createGraphics;
+ let frozenTime=null,frozenGeneration=null,pairPosts=0,pairs=0,poolUpdates=0,newTargets=0,waits=0;
+ P5RenderTargetCompositor.prototype.freezePairedCounterpart=function(...args){frozenTime=State.currentTime;frozenGeneration=State.visualModeTransition?.generation;return originalFreeze.apply(this,args);};
+ P5RenderTargetCompositor.prototype.compositePaired=function(alpha,image,incoming){
+  const f=profileSource.presentedFrame,t=State.visualModeTransition;
+  requireGate(f&&f.currentTime===frozenTime&&t?.generation===frozenGeneration,'Worker/native counterpart mismatch');
+  const progress=Math.max(0,Math.min(1,(f.currentTime-t.startTimeSec)/t.durationSec));
+  requireGate(Math.abs(alpha-progress*progress*(3-2*progress))<1e-12,'Crossfade used current instead of captured song time');
+  requireGate(incoming===(t.to==='cosmic-wormhole'),'Crossfade direction mismatch');
+  pairs++;return originalComposite.call(this,alpha,image,incoming);
+ };
+ Particle.prototype.update=function(...args){poolUpdates++;return originalParticle.apply(this,args);};
+ hostP.createGraphics=function(...args){newTargets++;return originalGraphics.apply(this,args);};
+ PostFxPipeline.prototype.render=function(...args){
+  const frame=profileSource?.presentedFrame;
+  if(State.visualModeTransition||pairs>pairPosts){const view=this.readState();
+   requireGate(frame&&args[1]===frame.currentTime&&view.visualTuning===frame.visualTuning&&view.modulation===frame.modulation&&view.directorOutput===frame.directorOutput,'PostFX frame mismatch');pairPosts++;}
+  postCalls++;return oldPost.apply(this,args);
+ };
+ State.isPlaying=true;State.videoBackplateActive=false;fixedLiveTime=100;State.currentTime=100;
+ async function pairedDraw(){const count=pairs,posts=postCalls,updates=poolUpdates,dimensions=[hostP.canvas.width,hostP.canvas.height];
+  const before=await hash(hostP.drawingContext.getImageData(0,0,hostP.canvas.width,hostP.canvas.height).data);
+  await hostP.redraw();
+  requireGate(poolUpdates-updates===75,'Native pool must advance exactly once per host draw: '+JSON.stringify({updates:poolUpdates-updates,time:fixedLiveTime,transition:State.visualModeTransition}));
+  requireGate(postCalls-posts===pairs-count,'PostFX must run once only for each finished pair');
+  if(pairs===count&&dimensions[0]===hostP.canvas.width&&dimensions[1]===hostP.canvas.height){waits++;const after=await hash(hostP.drawingContext.getImageData(0,0,hostP.canvas.width,hostP.canvas.height).data);
+   requireGate(before===after,'Waiting for a worker must retain the complete previous composite');}
+  await new Promise(requestAnimationFrame);
+ }
+ async function drivePair(name,to){State.currentTime=fixedLiveTime;requestVisualModeChange(to,{durationSec:.2});const start=pairs;
+  for(let n=0;n<160&&State.visualModeTransition;n++){fixedLiveTime+=1/30;await pairedDraw();}
+  rows.push({case:name,pairs:pairs-start,waits,newTargets,pass:!State.visualModeTransition&&pairs>start&&newTargets===0});
+  requireGate(!State.visualModeTransition,'Paired transition did not finish');
+ }
+ await drivePair('paired Classic to Wormhole, one native simulation, frozen PostFX','cosmic-wormhole');
+ await drivePair('paired Wormhole to Classic, one native simulation, frozen PostFX','classic');
+ // Replace two generations before the first request returns, then rewind and change backing density.
+ State.currentTime=fixedLiveTime;requestVisualModeChange('cosmic-wormhole',{durationSec:.2});await pairedDraw();
+ State.currentTime=fixedLiveTime;requestVisualModeChange('classic',{durationSec:.2});await pairedDraw();
+ State.currentTime=fixedLiveTime;requestVisualModeChange('cosmic-wormhole',{durationSec:.2});await pairedDraw();
+ fixedLiveTime-=.1;positionChanged(fixedLiveTime);State.currentTime=fixedLiveTime;
+ State.isPlaying=false;requestVisualModeChange('classic');State.isPlaying=true;requestVisualModeChange('cosmic-wormhole',{durationSec:.2});hostQuality.pixelRatioCap=.75;
+ const resizedFrom=hostP.canvas.width;hostP.windowResized();
+ const startReplacement=pairs;for(let n=0;n<160&&State.visualModeTransition;n++){fixedLiveTime+=1/30;await pairedDraw();}
+ rows.push({case:'paired rapid replacement, rewind and density resize',pairs:pairs-startReplacement,newTargets,
+  backing:[resizedFrom,hostP.canvas.width],pass:!State.visualModeTransition&&pairs>startReplacement&&newTargets===0&&hostP.canvas.width<resizedFrom});
+ Object.assign(State.targetTuning,{chromaKeyMode:1});Object.assign(State.visualTuning,{chromaKeyMode:1});
+ hostQuality.musicDisplay={mode:'spectrum',size:.6,opacity:1};
+ await drivePair('paired Wormhole to Temporal with chroma and spectrum','temporal');
+ await drivePair('paired Temporal to Wormhole with chroma and spectrum','cosmic-wormhole');
+ Object.assign(State.targetTuning,{chromaKeyMode:0});Object.assign(State.visualTuning,{chromaKeyMode:0});delete hostQuality.musicDisplay;
+ // A live host-owned video layer, not a video decoded or composited by the worker.
+ const videoCanvas=Object.assign(document.createElement('canvas'),{width:64,height:36}),videoCtx=videoCanvas.getContext('2d');
+ const stream=videoCanvas.captureStream(30),video=document.createElement('video');video.muted=true;video.playsInline=true;video.srcObject=stream;
+ video.style.cssText='position:absolute;width:320px;height:180px;z-index:-1';document.querySelector('#host').prepend(video);
+ videoCtx.fillStyle='#e05296';videoCtx.fillRect(0,0,64,36);stream.getVideoTracks()[0].requestFrame?.();await video.play();
+ const firstVideoTime=video.currentTime;
+ State.videoBackplateActive=true;await drivePair('paired Wormhole to native with live video backplate','classic');
+ videoCtx.fillStyle='#32b3ee';videoCtx.fillRect(0,0,64,36);stream.getVideoTracks()[0].requestFrame?.();
+ await drivePair('paired native to Wormhole with live video backplate','cosmic-wormhole');
+ const alphaPixels=hostP.drawingContext.getImageData(0,0,hostP.canvas.width,hostP.canvas.height).data;
+ let partialAlpha=0;for(let n=3;n<alphaPixels.length;n+=4)if(alphaPixels[n]<255)partialAlpha++;
+ rows.push({case:'video remains host-owned, canvas alpha preserved',videoTime:video.currentTime,partialAlpha,
+  pass:video.currentTime>firstVideoTime&&partialAlpha>0});
+ stream.getTracks().forEach(t=>t.stop());video.pause();video.remove();State.videoBackplateActive=false;
+ // Compare the paired compositor with its established synchronous source-over law, exact RGBA.
+ P5RenderTargetCompositor.prototype.freezePairedCounterpart=originalFreeze;
+ P5RenderTargetCompositor.prototype.compositePaired=originalComposite;
+ Particle.prototype.update=originalParticle;hostP.createGraphics=originalGraphics;
  PostFxPipeline.prototype.render=oldPost;VisualDirectorFSM.prototype.update=oldDirector;
+ fixtureP.resizeCanvas(24,16);
+ for(const transparent of [false,true])for(const incoming of [false,true]){
+  const compositor=new P5RenderTargetCompositor(fixtureP),w=gfx(24,16,1),other=gfx(24,16,1);
+  w.background(30,170,220,transparent?90:255);other.background(220,40,120,transparent?120:255);
+  const main=fixtureP.drawingContext;let exact=true;
+  for(const a of [0,.1,.5,.9,1]){
+   compositor.beginFrame(0,24,16);compositor.outgoingBackend.presentRaster(incoming?other.elt:w.elt);
+   compositor.incomingBackend.presentRaster(incoming?w.elt:other.elt);compositor.composite(a);
+   const expected=main.getImageData(0,0,fixtureP.canvas.width,fixtureP.canvas.height).data.slice();
+   compositor.beginPairedFrame(24,16);compositor.incomingBackend.presentRaster(other.elt);compositor.freezePairedCounterpart();compositor.compositePaired(a,w.elt,incoming);
+   const actual=main.getImageData(0,0,fixtureP.canvas.width,fixtureP.canvas.height).data;
+   exact&&=expected.every((v,i)=>v===actual[i]);
+  }
+  rows.push({case:'paired compositor exact synchronous law',transparent,incoming,pass:exact});compositor.dispose();compositor.dispose();
+ }
+ fixedLiveTime=null;State.isPlaying=false;hostQuality.pixelRatioCap=1;
+
  document.querySelector('#loss').disabled=false;
  document.querySelector('#loss').onclick=async()=>{
   const gl=canvases[0].getContext('webgl2'),extension=gl.getExtension('WEBGL_lose_context');
@@ -126,8 +289,8 @@ try{
      for(let i=0;i<8;i++){await new Promise(requestAnimationFrame);await hostP.redraw();}
      for(let wait=0;mode==='offscreen'&&hostP.canvas.dataset.wormholeRaster==='offscreen-pending'&&wait<120;wait++){await new Promise(requestAnimationFrame);await hostP.redraw();}
      const receivedBefore=profileSource?.framesReceived??0;
-     for(let i=0;i<20;i++){await new Promise(requestAnimationFrame);const start=performance.now();await hostP.redraw();buckets[index].push(performance.now()-start);}
-     observed[index]={raster:hostP.canvas.dataset.wormholeRaster,backing:[hostP.canvas.width,hostP.canvas.height]};if(mode==='offscreen'){Object.assign(observed[index],{workerFrames:profileSource.framesReceived-receivedBefore,lastWorkerRenderMs:profileSource.lastRenderMs});if(observed[index].workerFrames<1)throw Error('Worker did not progress');}
+     const sampleStarted=performance.now();for(let i=0;i<20||performance.now()-sampleStarted<1400;i++){await new Promise(requestAnimationFrame);const start=performance.now();await hostP.redraw();buckets[index].push(performance.now()-start);}
+     observed[index]={raster:hostP.canvas.dataset.wormholeRaster,backing:[hostP.canvas.width,hostP.canvas.height]};if(mode==='offscreen'){Object.assign(observed[index],{workerFrames:profileSource.framesReceived-receivedBefore,lastWorkerRenderMs:profileSource.lastRenderMs});if(observed[index].workerFrames<1)throw Error('Worker did not progress: '+JSON.stringify(observed[index]));}
      if(mode==='offscreen'?!observed[index].raster.startsWith('offscreen-'):observed[index].raster!==mode)throw Error('Requested raster not active: '+mode);
      output.textContent='Measuring '+(material?'material':'primitives')+' / '+mode+' / '+(reduced?'Reduced':'Auto')+'…';
     }
@@ -136,12 +299,571 @@ try{
    State.isPlaying=false;profileClockStart=null;let identityDraws=0,posts=0;
    const identity=registry.get('cosmic-wormhole'),draw=identity.draw,post=PostFxPipeline.prototype.render;
    identity.draw=function(...args){identityDraws++;return draw.apply(this,args);};PostFxPipeline.prototype.render=function(...args){posts++;return post.apply(this,args);};
-   try{for(let i=0;i<180;i++)await hostP.redraw();identityDraws=0;posts=0;for(let i=0;i<20;i++)await hostP.redraw();}
+   try{let previous=performance.now();const until=previous+1400;
+    while(performance.now()<until){await new Promise(requestAnimationFrame);const now=performance.now();hostP.deltaTime=now-previous;previous=now;await hostP.redraw();}
+    identityDraws=0;posts=0;for(let i=0;i<20;i++)await hostP.redraw();}
    finally{identity.draw=draw;PostFxPipeline.prototype.render=post;}
-   output.textContent=JSON.stringify({scope:'Desktop real PlexusRenderer CPU draw + submission wall time; includes final p5 copy. Not GPU completion, frame rate or Quest.',logicalSize:hostSize,rounds:'forward then reverse, 8 warmup +20 samples per variant per round',measurements,settledPaused:{samples:20,identityDraws,posts},activeRaster:hostP.canvas.dataset.wormholeRaster},null,2);
+   output.textContent=JSON.stringify({scope:'Desktop real PlexusRenderer CPU draw + submission wall time; includes final p5 copy. Not GPU completion, frame rate or Quest.',logicalSize:hostSize,rounds:'forward then reverse, 8 warmup, at least 20 samples and 1.4 seconds per variant per round',measurements,settledPaused:{samples:20,identityDraws,posts},activeRaster:hostP.canvas.dataset.wormholeRaster},null,2);
   }catch(error){output.textContent='FAIL: '+error.stack;console.error(error);}finally{State.isPlaying=false;button.disabled=false;}
  };
  publish();
 }catch(error){result.textContent='FAIL: '+error.stack;console.error(error);}
-window.addEventListener('pagehide',()=>{pass?.dispose();hostP?.remove();fixtureP?.remove();contexts.forEach(c=>c.dispose());},{once:true});
+// Matched old-worker/new-worker requests: same logical size, raster cap, resolved frame and history.
+window.runWh04WorkerBenchmark=async()=>{
+ const c=state({...raw,wormholeNebulaAmount:.65,wormholeNebulaDetail:.8,wormholeWall:0,wormholeOpticsEnabled:0});
+ const {frames,events,trackAnalysis,sampleRate,hopSize,bpm,...values}=c.state;
+ const analysis={frames,events,trackAnalysis,sampleRate,hopSize,bpm},workers=[new HostWorker(),new HostWorker()];
+ const send=(worker,message)=>new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>reject(Error('Worker measurement timed out')),15000);
+  worker.onmessage=({data})=>{clearTimeout(timer);data.type==='failure'?reject(Error(data.message)):resolve(data);};
+  worker.onerror=error=>{clearTimeout(timer);reject(error);};worker.postMessage(message);
+ });
+ const samples=[[],[]],reported=[[],[]];let comparison;
+ try{
+  await Promise.all(workers.map((w,i)=>send(w,{type:'prepare',generation:1,...(i?{contextId:'wh04-matched'}:{}),analysis})));
+  for(let n=0;n<12;n++){
+   const images=[];
+   for(const i of n%2?[1,0]:[0,1]){
+    const time=3+n/30,frame={...values,currentTime:time,width:1920,height:1080,density:.5,compact:false,depthCue:.6,
+     transparent:false,skybox:false,reset:n===0,frameCount:n+1};
+    const stamp={protocol:1,contextId:'wh04-matched',generation:1,requestSerial:n+1,presentationRevision:0,songTime:time,mode:'preview'};
+    const start=performance.now(),m=await send(workers[i],{type:'render',generation:1,serial:n+1,...(i?{stamp}:{}),frame});
+    const elapsed=performance.now()-start;
+    if(n>=4){samples[i].push(elapsed);reported[i].push(m.renderMs);}
+    if(i&&m.raster!=='gpu-material')throw Error('GPU path unavailable in matched benchmark');
+    if(n===11){const canvas=new OffscreenCanvas(960,540),ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(m.bitmap,0,0);images[i]=new Uint8Array(ctx.getImageData(0,0,960,540).data.buffer);}
+    m.bitmap.close();
+   }
+   if(n===11)comparison=compareRgba(images[0],images[1],960,540);
+  }
+  const summary=a=>{const b=[...a].sort((a,b)=>a-b);return {samples:a,p50:b[Math.floor(b.length*.5)],p95:b[Math.floor(b.length*.95)]};};
+  return {scope:'Matched worker request-to-bitmap-ack latency, same 1920x1080 logical / 960x540 raster; four warmups, eight measured AB/BA pairs.',
+   legacy:summary(samples[0]),gpu:summary(samples[1]),reportedRender:[summary(reported[0]),summary(reported[1])],comparison};
+ }finally{workers.forEach(w=>w.terminate());c.dispose();}
+};
+// WH-06a is deliberately opt-in: repeated preview/laboratory runs retain the original 37 cases.
+window.runWh06Exact=()=>exactRun??=(async()=>{
+ const output=document.querySelector('#exact-result'),button=document.querySelector('#exact');button.disabled=true;
+ const rows=[],sizes=[['720p',1280,720],['720p portrait',720,1280],['720p square',720,720],
+  ['4K',3840,2160],['4K portrait',2160,3840],['4K square',2160,2160]];
+ const cases=[30,60].flatMap(fps=>sizes.map(([label,width,height])=>({label,fps,width,height,transparent:height>width})));
+ cases.push({label:'4K alpha + spectrum',fps:30,width:3840,height:2160,transparent:true,display:true},
+  {label:'720p material Off',fps:60,width:1280,height:720,transparent:false,amount:0},
+  {label:'720p evolving resolved controls',fps:30,width:1280,height:720,transparent:false,evolving:true},
+  {label:'4K dense',fps:30,width:3840,height:2160,transparent:false,dense:true,start:90},
+  {label:'4K dense alpha',fps:30,width:3840,height:2160,transparent:true,dense:true,start:90});
+ const createSurface=(w,h)=>new OffscreenCanvas(w,h);
+ const makeContext=spec=>{
+  const c=new WormholeFrameContext(seed({...raw,wormholeWall:0,wormholeOpticsEnabled:0,wormholeNebulaAmount:spec.amount??.65,wormholeNebulaDetail:.8,...(spec.dense?{wormholeNebulaDetail:1,wormholeNebulaWeave:1,wormholeNebulaBloom:1,wormholeGrainDensity:1,wormholeSpiralArms:4,wormholeSpiral:1}:{})}));
+  const signal={...c.state.currentFrame,e:.7,eRatio:.9,subEnergy:.6,bassEnergy:.5,subFlux:.3,bassFlux:.2,
+   perceptualSpectrum:Array.from({length:24},(_,i)=>.5+.2*Math.sin(i))};
+  c.state.currentFrame=signal;c.state.frames=Array.from({length:400},()=>signal);
+  c.state.isExporting=true;c.state.currentTime=c.state.exportTime=(spec.start??0)/spec.fps;c.state.playbackFade=1;
+  if(spec.dense){Object.assign(c.state.currentFeatures,{melody:.7,vocal:.6,fx:.5,density:.9,brightness:.6,tension:.5});
+   Object.assign(c.state.modulation,{macroMomentum:.9,densityDrive:.9,rhythmicImpulse:.6});}
+  c.identity.setDepthCue(.6);c.identity.setMusicDisplay(spec.display?{mode:'spectrum',size:.6,opacity:1}:undefined);c.identity.syncPosition(c.state.currentTime);return c;
+ };
+ const frame=(c,spec,index)=>{const {frames,events,trackAnalysis,sampleRate,hopSize,bpm,...values}=c.state;
+  return {...values,width:spec.width,height:spec.height,density:1,compact:false,depthCue:.6,transparent:spec.transparent,
+   skybox:false,frameCount:index+1,reset:index===0,...(spec.display?{musicDisplay:{mode:'spectrum',size:.6,opacity:1}}:{})};};
+ const analysis=c=>{const {frames,events,trackAnalysis,sampleRate,hopSize,bpm}=c.state;return {frames,events,trackAnalysis,sampleRate,hopSize,bpm};};
+ const capture=surface=>surface.getContext('2d',{willReadFrequently:true}).getImageData(0,0,surface.width,surface.height).data;
+ const show=async(label,surface)=>{
+  const g=gfx(320,Math.round(320*surface.height/surface.width),1);g.drawingContext.drawImage(surface,0,0,g.width,g.height);
+  const f=document.createElement('figure'),caption=document.createElement('figcaption'),link=document.createElement('a');caption.textContent=label;
+  const url=URL.createObjectURL(await surface.convertToBlob({type:'image/png'}));exactUrls.push(url);link.href=url;link.download=label.replaceAll(/[^a-z0-9]+/gi,'-')+'.png';link.textContent='Full-resolution PNG';
+  f.append(caption,g.elt,link);document.querySelector('#exact-views').append(f);
+ };
+ try{
+  for(const spec of cases){
+   output.textContent='Checking '+spec.label+' / '+spec.fps+' fps…';
+   const c=makeContext(spec),reference=new Canvas2DRendererBackend(spec.width,spec.height,createSurface),surface=createSurface(spec.width,spec.height);
+   reference.setPreviewSize(spec.width,spec.height,1,false,spec.transparent);
+   const source=new WormholeHostExactSource(),config={jobId:'wh06a-'+rows.length,fps:spec.fps,width:spec.width,height:spec.height};
+   const quality=[],temporal=[],repeats=[],requests=[];let previous=null,frameCount=0;
+   try{
+    await source.prepare(analysis(c),config);
+    for(const index of [0,1,1,2].map(i=>i+(spec.start??0))){
+     c.state.currentTime=c.state.exportTime=index/spec.fps;
+     if(spec.evolving){Object.assign(c.state.visualTuning,{wormholeSpeed:1+index,wormholeSpiralDirection:index%2?1:-1,
+      wormholeNebulaAmount:[.3,.65,.9][index],wormholeNebulaWeave:index/2,wormholeGrainDensity:index?.8:.1});
+      c.state.modulation.rhythmicImpulse=index/2;c.state.activeVisualTransitionId=index?'automation:evolve':null;}
+     reference.frameCount=index+1;c.identity.draw(reference,[],[]);
+     const before=capture(reference.canvas),owned=frame(c,spec,index),started=performance.now();
+     const lease=await source.requestFrame(index,owned);requests.push(performance.now()-started);
+     try{
+      if(lease.stamp.frameIndex!==index||lease.stamp.timestampUs!==Math.round(index*1e6/spec.fps)||lease.stamp.jobId!==config.jobId
+       ||lease.bitmap.width!==spec.width||lease.bitmap.height!==spec.height||lease.raster!=='gpu-material')throw Error('Exact frame identity/density/backend mismatch');
+      const ctx=surface.getContext('2d',{willReadFrequently:true});ctx.clearRect(0,0,spec.width,spec.height);ctx.drawImage(lease.bitmap,0,0);const after=capture(surface);
+      const metrics=compareRgba(before,after,spec.width,spec.height);quality.push(metrics);frameCount++;
+      if(previous){if(previous.index===index)repeats.push({gpuExact:after.every((v,i)=>v===previous.after[i]),referenceExact:before.every((v,i)=>v===previous.before[i]),pass:after.every((v,i)=>v===previous.after[i])&&before.every((v,i)=>v===previous.before[i])});
+       else temporal.push(compareTemporal(previous.before,before,previous.after,after,spec.width,spec.height));}
+      if(index===(spec.start??0)+1&&previous?.index!==index&&spec.dense){await show(spec.label+' scalar',reference.canvas);await show(spec.label+' GPU',surface);}
+      previous={index,before,after};
+     }finally{const bitmap=lease.bitmap;lease.release();lease.release();if(bitmap.width!==0)throw Error('Exact image lease was not closed');}
+    }
+   }finally{source.dispose();reference.canvas.width=reference.canvas.height=1;surface.width=surface.height=1;c.dispose();}
+   rows.push({case:spec.label,fps:spec.fps,width:spec.width,height:spec.height,transparent:spec.transparent,frames:frameCount,
+    quality,temporal,repeats,requestToLeaseMs:requests,pass:frameCount===4&&quality.every(r=>r.pass)&&temporal.every(r=>r.pass)&&repeats.every(r=>r.pass)});
+  }
+  // Actual GPU loss restores the complete compatible exact frame through the same session.
+  const spec={width:1280,height:720,transparent:true,display:true,fps:30},c=makeContext(spec),reference=new Canvas2DRendererBackend(1280,720,createSurface);
+  reference.setPreviewSize(1280,720,1,false,true);c.identity.draw(reference,[],[]);const before=capture(reference.canvas),session=new WormholeHostRenderSession(analysis(c));
+  try{
+   const input=frame(c,spec,0),oldRaster=Canvas2DRendererBackend.prototype.beginFieldRaster;let cpuCalls=0;
+   Canvas2DRendererBackend.prototype.beginFieldRaster=function(...args){cpuCalls++;return oldRaster.apply(this,args);};
+   let first;try{first=session.render(input,true);}finally{Canvas2DRendererBackend.prototype.beginFieldRaster=oldRaster;}
+   rows.push({case:'exact GPU material has no CPU field raster',cpuCalls,raster:first.raster,pass:cpuCalls===0&&first.raster==='gpu-material'});
+   first.bitmap.close();const ext=session.gpu?.gl.getExtension('WEBGL_lose_context');
+   if(!ext)throw Error('Exact GPU context loss probe unavailable');ext.loseContext();await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);
+   const cached=session.repeat(),surface=createSurface(1280,720);let cachedQuality;
+   try{surface.getContext('2d').drawImage(cached.bitmap,0,0);cachedQuality=compareRgba(before,capture(surface),1280,720);}
+   finally{cached.bitmap.close();surface.width=surface.height=1;}
+   let failedClosed=false;try{session.render({...input,currentTime:1/30,exportTime:1/30,frameCount:2},true);}catch(error){failedClosed=error.message.includes('new compatible job');}
+   rows.push({case:'exact cached image survives GPU loss; next frame fails closed',cachedQuality,failedClosed,pass:cachedQuality.pass&&failedClosed});
+  }finally{session.dispose();reference.canvas.width=reference.canvas.height=1;c.dispose();}
+  const fallbackContext=makeContext(spec),fallbackRef=new Canvas2DRendererBackend(1280,720,createSurface),fallbackSession=new WormholeHostRenderSession(analysis(fallbackContext),false);
+  try{fallbackRef.setPreviewSize(1280,720,1,false,true);fallbackContext.identity.draw(fallbackRef,[],[]);const expected=capture(fallbackRef.canvas),surface=createSurface(1280,720);
+   const initial=fallbackSession.render(frame(fallbackContext,spec,0),true);let firstPixels,quality;
+   try{surface.getContext('2d').drawImage(initial.bitmap,0,0);firstPixels=capture(surface);quality=compareRgba(expected,firstPixels,1280,720);}finally{initial.bitmap.close();}
+   const repeat=fallbackSession.repeat();let repeatExact;
+   try{const ctx=surface.getContext('2d');ctx.clearRect(0,0,1280,720);ctx.drawImage(repeat.bitmap,0,0);repeatExact=capture(surface).every((v,i)=>v===firstPixels[i]);}finally{repeat.bitmap.close();surface.width=surface.height=1;}
+   rows.push({case:'exact compatible fallback keeps complete pixels and repeat',raster:initial.raster,quality,repeatExact,pass:initial.raster==='canvas2d'&&quality.pass&&repeatExact});
+  }finally{fallbackSession.dispose();fallbackRef.canvas.width=fallbackRef.canvas.height=1;fallbackContext.dispose();}
+  // A real in-flight abort terminates its worker; a new job/source is independent and usable.
+  let created=0,terminated=0;const factory=()=>{created++;const worker=new HostWorker(),terminate=worker.terminate.bind(worker);
+   worker.terminate=()=>{terminated++;terminate();};return worker;};
+  const retrySpec={width:1280,height:720,transparent:false,fps:60},retryContext=makeContext(retrySpec),aborted=new WormholeHostExactSource(factory),controller=new AbortController();
+  let cancelled=false;try{await aborted.prepare(analysis(retryContext),{jobId:'abort',fps:60,width:1280,height:720});
+   const pending=aborted.requestFrame(0,frame(retryContext,retrySpec,0),controller.signal);await Promise.resolve();controller.abort();
+   try{await pending;}catch{cancelled=true;}
+  }finally{aborted.dispose();}
+  const retry=new WormholeHostExactSource(factory);try{await retry.prepare(analysis(retryContext),{jobId:'retry',fps:60,width:1280,height:720});
+   const lease=await retry.requestFrame(0,frame(retryContext,retrySpec,0));lease.release();
+  }finally{retry.dispose();retryContext.dispose();}
+  rows.push({case:'exact real-worker abort and retry',created,terminated,pass:cancelled&&created===2&&terminated===2});
+  const report={scope:'WH-06a source only: resolved-input GPU frames; not video/encoder or full-export acceleration.',pass:rows.every(r=>r.pass),rows};
+  output.textContent=JSON.stringify(report,null,2);return report;
+ }catch(error){output.textContent='FAIL: '+error.stack;throw error;}
+ finally{button.disabled=false;}
+})();
+document.querySelector('#exact').disabled=false;
+document.querySelector('#exact').onclick=()=>{window.runWh06Exact().catch(console.error);};
+
+// WH-07b6 opt-in candidate only; no readback observer in qualification/timings.
+function qualityWorker(quantizer) {return class extends NativePacketWorker {
+ constructor(){super();this.postMessage({type:'wh07_quality_profile',quantizer});}
+};}
+class PredictiveDetailWorker extends NativePacketWorker {
+ constructor(){super();this.postMessage({type:'wh07_configure_predictive',profile:'predictive-detail',observe:false});}
+}
+// WH-06b opt-in: real renderer port + product encoder workers/OPFS. Existing 37/21 gates stay intact.
+let exportRun=null;
+window.wh06ExportBlobs=new Map();window.wh07SourceBlobs=new Map();let sourceArchiveBytes=0;
+window.runWh06Export=(options={})=>exportRun??=(async()=>{
+ const output=document.querySelector('#export-result'),rows=[],turboRows=[],check=(v,m)=>{if(!v)throw Error(m);};
+ document.querySelector('#export-test').disabled=true;
+ const savedPost=PostFxPipeline.prototype.render,savedUpdate=Particle.prototype.update,
+  savedFreeze=P5RenderTargetCompositor.prototype.freezePairedCounterpart,savedPair=P5RenderTargetCompositor.prototype.compositePaired;
+ const savedApply=TemporalFragmentationEffect.prototype.apply;let appliedPost=0;
+ TemporalFragmentationEffect.prototype.apply=function(target,...args){if(target.canvas===hostP.__plexusExportTarget?.elt)appliedPost++;return savedApply.call(this,target,...args);};
+ let mainPosts=0,poolSteps=0,frozenTime=null,pairCount=0;
+ PostFxPipeline.prototype.render=function(host,...args){if(host===hostP)mainPosts++;return savedPost.call(this,host,...args);};
+ Particle.prototype.update=function(...args){poolSteps++;return savedUpdate.apply(this,args);};
+ P5RenderTargetCompositor.prototype.freezePairedCounterpart=function(...args){frozenTime=State.currentTime;return savedFreeze.apply(this,args);};
+ P5RenderTargetCompositor.prototype.compositePaired=function(...args){check(frozenTime===State.exportTime,'Native counterpart time mismatch');pairCount++;return savedPair.apply(this,args);};
+ const originalLoop=hostP.loop,originalRequest=WormholeHostExactSource.prototype.requestFrame;
+ const port=hostP.__plexusExportFramePort,originalRender=port.renderFrame.bind(port);
+ let captured=null,currentSpec=null,rawReference=null,referencePost=null,completed=0;
+ const originalBitmap=window.createImageBitmap;
+ window.createImageBitmap=async(...args)=>{const bitmap=await originalBitmap(...args);const probe=new OffscreenCanvas(192,32),c=probe.getContext('2d');c.drawImage(bitmap,0,0);let id=0;for(let bit=0;bit<6;bit++)if(c.getImageData(bit*32+16,16,1,1).data[0]>128)id|=1<<bit;currentSpec.encoderInputIds.push(id);return bitmap;};
+ const scratch=document.createElement('canvas'),ctx=scratch.getContext('2d',{willReadFrequently:true});
+ const referenceCanvas=document.createElement('canvas'),refctx=referenceCanvas.getContext('2d',{willReadFrequently:true});
+ const pcm=new AudioBuffer({numberOfChannels:2,sampleRate:48000,length:48000*4});
+ for(let c=0;c<2;c++){const data=pcm.getChannelData(c);for(let i=0;i<data.length;i++)data[i]=.12*Math.sin(2*Math.PI*(c?660:440)*i/48000);}
+ const audio={getAudioBuffer:()=>pcm};
+ // Manual fixture clock: backend still calls loop/remove normally, without an extra live draw between jobs.
+ hostP.loop=()=>{};
+ WormholeHostExactSource.prototype.requestFrame=function(index,frame,...args){captured={index,frame:copyWormholeHostFrame(frame)};return originalRequest.call(this,index,frame,...args);};
+ port.renderFrame=async index=>{
+  const beforePosts=mainPosts,beforeSteps=poolSteps;captured=null;const rendering=originalRender(index);
+  if(currentSpec.extraRedraws&&index===5){hostP.resizeCanvas(340,190);hostP.draw();hostP.draw();}
+  await rendering;completed++;
+  check(mainPosts-beforePosts===1,'PostFX must run exactly once after the final image');
+  check([0,75].includes(poolSteps-beforeSteps),'Shared pool must advance at most once per exact frame');
+  check(currentSpec.transitions||captured?.index===index,'Missing exact source request');
+  const frame=captured?.frame,g=hostP.__plexusExportTarget,dst=g.drawingContext;
+  if(frame)check(frame.currentTime===index/currentSpec.fps&&frame.frameCount===index+1&&frame.density===1&&!frame.compact,'Wrong exact timeline/density');
+  if(rawReference){
+   const image=rawReference.render(frame,true);check(image.raster==='canvas2d','Reference must stay CPU Canvas');
+   referenceCanvas.width=frame.width;referenceCanvas.height=frame.height;refctx.drawImage(image.bitmap,0,0);image.bitmap.close();
+   const read=()=>({...frame,isPlaying:false});
+   referencePost??=new PostFxPipeline([new TemporalFragmentationEffect(read)],undefined,read);
+   // A new reader per frame is intentional in QA; the production chain owns one persistent reader.
+   referencePost.dispose();referencePost=new PostFxPipeline([new TemporalFragmentationEffect(read)],undefined,read);
+   referencePost.render({drawingContext:refctx},frame.currentTime);
+   const quality=compareRgba(refctx.getImageData(0,0,frame.width,frame.height).data,
+    dst.getImageData(0,0,frame.width,frame.height).data,frame.width,frame.height);
+   currentSpec.quality.push(quality);check(quality.pass,'Integrated exact/PostFX quality: '+JSON.stringify(quality));
+  }
+  // Diagnostic ID added AFTER quality comparison. Detects repeated/reordered decoded frames, independent of motion judgement.
+  dst.save();dst.setTransform(1,0,0,1,0,0);dst.globalAlpha=1;dst.globalCompositeOperation='source-over';
+  for(let bit=0;bit<6;bit++){dst.fillStyle=(index+1)&(1<<bit)?'#fff':'#000';dst.fillRect(bit*32,0,32,32);}dst.restore();
+  if(options.profileSourceOnly&&!options.noSourceArchive){
+   const blob=await new Promise((resolve,reject)=>dst.canvas.toBlob(b=>b?resolve(b):reject(Error('Source PNG failed')),'image/png'));
+   if(blob.size>16*1024*1024||currentSpec.sourceFrames.length>=63)throw Error('Source capture bound');
+   currentSpec.sourceFrames.push({index,blob});
+  }
+ };
+ const verify=async(blob,spec,frames)=>{
+  const media=new Input({formats:ALL_FORMATS,source:new BlobSource(blob)}),audioContext=new AudioContext({sampleRate:48000});
+  try{
+   const [video,sound]=await Promise.all([media.getPrimaryVideoTrack(),media.getPrimaryAudioTrack()]);
+   const base=spec.resolution==='4K'?2160:spec.resolution==='1080p'?1080:720,w=spec.aspect==='9:16'?base:spec.aspect==='1:1'?base:base*16/9,
+    h=spec.aspect==='9:16'?base*16/9:base;
+   check(video?.codedWidth===w&&video?.codedHeight===h&&sound?.numberOfChannels===2,'Wrong media dimensions/audio channels');
+   check(video.codec===(spec.format==='webm'||spec.precision?'vp9':'avc'),'Wrong video codec');
+   const times=[];for await(const packet of new EncodedPacketSink(video).packets())times.push(packet.timestamp);
+   check(times.length===frames&&times.every((t,i)=>Math.abs(t-i/spec.fps)<.0011),'Noncontiguous encoded frame clock');
+   const decoded=[];const sink=new CanvasSink(video);scratch.width=192;scratch.height=32;
+   for(let i=0;i<frames;i++){
+    const sample=await sink.getCanvas(times[i]+.00001);check(sample,'Missing decoded image');ctx.drawImage(sample.canvas,0,0);
+    let id=0;for(let bit=0;bit<6;bit++)if(ctx.getImageData(bit*32+16,16,1,1).data[0]>128)id|=1<<bit;
+    decoded.push(id);check(id===i+1,'Decoded frame ID mismatch '+id+' != '+(i+1)+' '+JSON.stringify(spec)+' pts='+JSON.stringify(times)+' sample='+sample.timestamp);
+   }
+   const samples=await audioContext.decodeAudioData(await blob.arrayBuffer());
+   check(samples.numberOfChannels===2&&Math.abs(samples.length-frames*48000/spec.fps)<=1024,'Audio endpoint mismatch');
+   const rms=Math.sqrt(samples.getChannelData(0).reduce((sum,v)=>sum+v*v,0)/samples.length);check(rms>.01,'Missing audio signal');
+   return {frames,width:w,height:h,videoCodec:video.codec,audioCodec:sound.codec,decodedIds:decoded,times,audioSamples:samples.length,audioRms:rms};
+  }finally{media.dispose();await audioContext.close();}
+ };
+ let sequence=0;
+ const one=async(spec,command)=>{
+  currentSpec={...spec,quality:[],encoderInputIds:[],sourceFrames:[]};completed=0;captured=null;pairCount=0;appliedPost=0;
+  exportAutomation=spec.transitions?()=>{if(!State.isExporting)return;const i=Math.round(State.exportTime*spec.fps);
+   if(i===2)requestVisualModeChange('cosmic-wormhole',{durationSec:.4});if(i===20)requestVisualModeChange('classic',{durationSec:.4});}:null;
+  const c=state({...raw,wormholeWall:0,wormholeNebulaAmount:.65,wormholeNebulaDetail:.8,
+   postFxFragmentAmount:spec.post?.65:0});
+  const signal={...c.state.currentFrame,e:.99,eRatio:.9,densityProj:.9,melodyProj:.7,fxProj:.6,subEnergy:.6,bassEnergy:.5,subFlux:.3,bassFlux:.2,
+   perceptualSpectrum:Array.from({length:24},(_,i)=>.5+.2*Math.sin(i))};
+  Object.assign(State,{frames:Array.from({length:400},()=>signal),events:[],trackAnalysis:c.state.trackAnalysis,
+   sampleRate:48000,hopSize:512,bpm:120,duration:spec.frames/spec.fps,playbackFade:1,isPlaying:false,
+   visualMode:spec.transitions?'classic':'cosmic-wormhole',visualModeTransition:null,currentTime:0,exportTime:0,isExporting:false,videoBackplateActive:false});
+  const features={...c.state.currentFeatures,melody:.7,vocal:.6,fx:.6,density:.9,brightness:.6,tension:.7};
+  State.trackAnalysis={...State.trackAnalysis,features:Array.from({length:400},()=>features)};
+  Object.assign(State.visualTuning,c.state.visualTuning);Object.assign(State.targetTuning,c.state.targetTuning);
+  hostQuality.wormholeRenderer=spec.mode??'offscreen';hostQuality.compactMaterialPreview=true;
+  hostQuality.musicDisplay=spec.display?{mode:'spectrum',size:1,opacity:1}:undefined;
+  positionChanged?.(0);State.playbackFade=1;hostP.noLoop();
+  rawReference=spec.compare?new WormholeHostRenderSession({frames:State.frames,events:State.events,trackAnalysis:State.trackAnalysis,
+   sampleRate:State.sampleRate,hopSize:State.hopSize,bpm:State.bpm},false):null;
+  const worker=options.observeInputs?class extends NativePacketWorker {
+   constructor(){super();this.addEventListener('message',event=>{if(event.data?.type==='wh07_input_observation'){
+    if(window.wh07InputObservations.length>=4)throw Error('Observation window limit');window.wh07InputObservations.push(event.data.report);
+   }});this.postMessage({type:'wh07_observe_inputs',enabled:true,profile:options.detailProfile??'reference'});}
+  }:options.qualityQuantizer!==undefined?qualityWorker(options.qualityQuantizer):options.predictiveDetail?PredictiveDetailWorker:options.nativePackets?NativePacketWorker:Mp4Worker;
+  const backend=new WebCodecsBackend(hostP,hostP.canvas,audio,'WH06',null,'display',worker);
+  const diagnostics=[],performances=[];
+  const started=performance.now();let issued=false;
+  try{
+   const blob=await backend.start({resolution:spec.resolution,aspectRatio:spec.aspect,fps:spec.fps,format:spec.format,
+    preflight:true,watermark:false,...(spec.performanceMode?{performanceMode:spec.performanceMode}:{}),...(spec.precision?spec.format==='webm'?{webmBitDepth:10}:{mp4VideoCodec:'vp9-10bit'}:{})},p=>{
+     if(command&&!issued&&p>0){issued=true;command==='stop'?backend.stopAndSave():backend.cancelExport();}
+    },undefined,undefined,report=>diagnostics.push(report),report=>performances.push(report));
+   const elapsedMs=performance.now()-started;
+   const count=command==='stop'?Math.round(State.currentTime*spec.fps)+1:spec.frames;
+   // Stop callback runs only after submission; the accepted prefix ends at currentTime.
+   const name='export-'+String(sequence++).padStart(3,'0')+'.'+spec.format;
+   check(blob.size<=64*1024*1024,'QA artifact exceeds bounded capture');
+   window.wh06ExportBlobs.set(name,new Blob([await blob.arrayBuffer()],{type:blob.type}));const decoded=await verify(blob,spec,count);
+   check(!hostP.__plexusExportTarget&&!State.isExporting,'Export target/state leaked');
+   const raster=hostP.canvas.dataset.exportRaster;
+   check(spec.mode==='compatible'||raster==='exact-gpu-material','Qualified GPU did not render exact source: '+raster);
+   if(spec.transitions)check(pairCount===24,'Both transitions must finish 12 paired frames each: '+pairCount);
+   if(spec.post)check(appliedPost>0,'PostFX fixture must perform actual effect writes, not only a bypass');
+   const sourceFrames=[];
+   for(const sample of currentSpec.sourceFrames){
+    const imageName='source-'+name.replace('.mp4','')+'-'+String(sample.index).padStart(3,'0')+'.png';
+    sourceArchiveBytes+=sample.blob.size;if(sourceArchiveBytes>512*1024*1024)throw Error('Source archive exceeds512MiB QA cap');
+    window.wh07SourceBlobs.set(imageName,sample.blob);sourceFrames.push({index:sample.index,name:imageName,bytes:sample.blob.size});
+   }
+   const row={...spec,name,pairCount,appliedPost,command:command??'full',bytes:blob.size,elapsedMs,raster,completed,...decoded,
+    quality:currentSpec.quality,diagnostics,performances,...(sourceFrames.length?{sourceFrames}:{})};
+   check(diagnostics.some(d=>d.stage==='complete'&&d.width===decoded.width&&d.height===decoded.height&&d.fps===spec.fps),'Missing worker codec diagnostic');
+   if(spec.precision)check(diagnostics.some(d=>d.bitDepth===10&&d.encoder==='supported'&&d.decoder==='supported'&&d.decodedFrames===3),'Missing strict 10-bit encode/decode diagnostic');
+   check(performances.length===1&&performances[0].active===(spec.performanceMode==='turbo'&&spec.format!=='mp4'?'turbo':'economy'),'Wrong active throughput policy');
+   if(spec.performanceMode==='turbo'&&spec.format==='mp4')check(performances[0].fallbackReason==='mp4-throughput-unqualified','MP4 fallback must be explicit');
+   check(performances[0].peakOutstandingFrames<=2,'Throughput mode increased frame admission');
+   (spec.performanceMode==='turbo'?turboRows:rows).push(row);return row;
+  }catch(error){
+   if(command!=='cancel'||!String(error).includes('cancelled'))throw error;
+   check(!hostP.__plexusExportTarget&&!State.isExporting,'Cancel leaked target');(spec.performanceMode==='turbo'?turboRows:rows).push({command:'cancel',pass:true,performances});
+  }finally{await backend.discardResult();rawReference?.dispose();rawReference=null;referencePost?.dispose();referencePost=null;c.dispose();hostP.noLoop();}
+ };
+ try{
+  if(options.profileSourceOnly){
+   const cases=[['720p','9:16',30,8],['4K','1:1',30,8],['720p','16:9',30,48],
+    ['4K','16:9',60,63],['4K','16:9',30,36],['1080p','16:9',60,63],['1080p','16:9',30,36],
+    ['4K','9:16',60,8],['4K','1:1',60,8],['720p','16:9',60,63]];
+   for(const [resolution,aspect,fps,frames]of cases)await one({resolution,aspect,fps,frames,format:'mp4',precision:true,post:true,display:aspect==='9:16',compare:resolution==='720p'});
+   const prefix={resolution:'720p',aspect:'16:9',fps:60,frames:63,format:'mp4',precision:true,post:true};
+   await one(prefix,'stop');await one(prefix,'cancel');await one({...prefix,frames:8});
+   return {pass:true,scope:options.noSourceArchive?'Retained12-file VP9 matrix without duplicate PNG archive; compare accepted encoded references.':'Own-source qualification cohort,10 VP9 configurations plus Stop/Cancel/retry; original full matrix remains separate.',rows};
+  }
+  const specs=options.detailOnly?[['4K',options.levelBoundary?'16:9':options.detailAspect??'1:1',options.levelBoundary?60:30,'mp4',true]]:[
+   ['720p','16:9',30,'webm',false],['720p','16:9',60,'mp4',false],
+   ['720p','9:16',60,'webm',true],['720p','9:16',30,'mp4',true],
+   ['720p','1:1',30,'webm',false],['720p','1:1',30,'mp4',false],
+   ['4K','16:9',30,'webm',true],['4K','16:9',30,'mp4',false],
+   ['4K','9:16',30,'webm',true],['4K','1:1',30,'mp4',true]
+  ];
+  for(const [resolution,aspect,fps,format,precision]of specs){output.textContent='Encoding '+[resolution,aspect,fps,format,precision?'10bit':'8bit'].join(' ');
+   await one({resolution,aspect,fps,format,precision,frames:options.levelBoundary?8:resolution==='4K'&&aspect==='16:9'?36:8,compare:resolution==='720p',post:true,display:aspect==='9:16'});}
+  if(options.detailOnly)return {pass:true,scope:'One bounded diagnostic clip, not the original export matrix',rows};
+  for(const format of ['webm','mp4'])await one({resolution:'720p',aspect:'16:9',fps:30,format,frames:48,transitions:true,post:true,extraRedraws:true});
+  const base={resolution:'720p',aspect:'16:9',fps:30,format:'webm',frames:12};
+  for(const format of ['webm','mp4'])await one({...base,format,frames:48});
+  await one({...base,format:'mp4',precision:true,frames:48});
+  await one(base,'stop');await one(base,'cancel');await one({...base,frames:4});
+  if(options.turbo){
+   for(const [resolution,aspect,fps,format,precision]of specs)await one({resolution,aspect,fps,format,precision,
+    performanceMode:'turbo',frames:resolution==='4K'&&aspect==='16:9'?36:8,compare:resolution==='720p',post:true,display:aspect==='9:16'});
+   for(const format of ['webm','mp4'])await one({resolution:'720p',aspect:'16:9',fps:30,format,frames:48,transitions:true,post:true,extraRedraws:true,performanceMode:'turbo'});
+   for(const format of ['webm','mp4'])await one({...base,format,frames:48,performanceMode:'turbo'});
+   await one({...base,format:'mp4',precision:true,frames:48,performanceMode:'turbo'});
+   for(const format of ['webm','mp4']){const c={...base,format,performanceMode:'turbo'};await one(c,'stop');await one(c,'cancel');await one({...c,frames:4});}
+  }
+  const report={pass:true,scope:'Short real product renderer/worker/encoder/OPFS. 10 media configurations plus 2 transition/3 timeline stress jobs; no physical mobile/full-song claim.',rows,...(options.turbo?{turboRows}:{})};
+  output.textContent=JSON.stringify(report,null,2);return report;
+ }catch(error){window.wh06ExportFailure={failure:String(error.stack??error),spec:currentSpec,rows};output.textContent='FAIL: '+(error.stack??error);throw error;}
+ finally{exportAutomation=null;TemporalFragmentationEffect.prototype.apply=savedApply;PostFxPipeline.prototype.render=savedPost;Particle.prototype.update=savedUpdate;P5RenderTargetCompositor.prototype.freezePairedCounterpart=savedFreeze;P5RenderTargetCompositor.prototype.compositePaired=savedPair;WormholeHostExactSource.prototype.requestFrame=originalRequest;port.renderFrame=originalRender;hostP.loop=originalLoop;
+  window.createImageBitmap=originalBitmap;scratch.width=scratch.height=referenceCanvas.width=referenceCanvas.height=1;}
+})();
+document.querySelector('#export-test').onclick=()=>window.runWh06Export({turbo:true}).catch(console.error);
+// WH-06c1: real DOM/storage/copy contract, independent from device codec support.
+window.runWh06c1=async()=>{
+ const {ExportDialog}=await import('../../src/ui/mvp/ExportDialog.ts');
+ const {EXPORT_FPS_KEY}=await import('../../src/export/ExportDiagnostics.ts');
+ const {EXPORT_PERFORMANCE_KEY}=await import('../../src/export/ExportPerformance.ts');
+ const key='plexus.mvp.exportFormat',saved=[localStorage.getItem(EXPORT_FPS_KEY),localStorage.getItem(key),localStorage.getItem(EXPORT_PERFORMANCE_KEY)],
+  descriptor=Object.getOwnPropertyDescriptor(navigator,'clipboard');
+ const copies=[],starts=[],check=(v,m)=>{if(!v)throw Error(m);};let dialog,reopened;
+ try{
+  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>copies.push(JSON.parse(value))}});
+  localStorage.setItem(EXPORT_FPS_KEY,'60');localStorage.setItem(key,'mp4vp9');
+  dialog=new ExportDialog({onStart:c=>starts.push(c),onStop(){},onCancel(){}});document.body.append(dialog.root);dialog.restoreResolution('4K');dialog.open();
+  const fps=dialog.root.querySelector('.mvp-export-fps'),copy=()=>dialog.root.querySelector('.mvp-export-copy').click();
+  dialog.root.querySelector('.mvp-export-start').click();check(starts[0].fps===60&&starts[0].mp4VideoCodec==='vp9-10bit'&&starts[0].resolution==='4K','Selected settings lost');
+  dialog.setActive(true);check(fps.disabled,'Active FPS not locked');
+  dialog.recordDiagnostic({version:1,codec:'vp09.02.51.10',width:3840,height:2160,fps:60,bitrate:64000000,bitDepth:10,stage:'encoder-query',encoder:'unsupported',decoder:'supported',encodedFrames:0,decodedFrames:0,errorName:'NotSupportedError',message:'QA simulated unsupported configuration'});
+  dialog.recordFailure(new DOMException('QA simulated unsupported configuration','NotSupportedError'));dialog.setActive(false);
+  fps.value='30';fps.dispatchEvent(new Event('change'));copy();await Promise.resolve();
+  check(copies[0].export.fps===30&&copies[0].diagnostics.requested.fps===60,'Current and last settings mixed');
+  check(copies[0].diagnostics.events[0].encoder==='unsupported'&&copies[0].diagnostics.failure.name==='NotSupportedError','Failure lost');
+  check(copies[0].diagnostics.userAgent===navigator.userAgent,'Browser version missing');
+  reopened=new ExportDialog({onStart(){},onStop(){},onCancel(){}});check(reopened.root.querySelector('.mvp-export-fps').value==='30','FPS preference lost');
+  const summary=dialog.root.querySelector('.mvp-export-codec-diagnostic');check(!summary.hidden&&summary.textContent.includes('Encoder: unsupported'),'Visible diagnostic missing');
+  const throughput=dialog.root.querySelector('.mvp-export-performance');throughput.value='turbo';throughput.dispatchEvent(new Event('change'));
+  check(localStorage.getItem(EXPORT_PERFORMANCE_KEY)==='turbo','Turbo preference not stored');
+  dialog.setActive(true);check(throughput.disabled,'Active Turbo selector not locked');
+  dialog.recordPerformance({version:1,requested:'turbo',active:'economy',scheduling:'display',frameSource:'exact',outcome:'completed',fallbackReason:'mp4-throughput-unqualified',framesSubmitted:2,
+   peakOutstandingFrames:2,audioPoolLimitBytes:25600,hostMs:{total:120},workerMs:{}});dialog.setActive(false);copy();await Promise.resolve();
+  check(copies[1].diagnostics.performance.requested==='turbo'&&copies[1].diagnostics.performance.active==='economy'&&copies[1].export.performanceMode==='turbo','Turbo timing/copy missing');
+  reopened.root.remove();reopened=new ExportDialog({onStart(){},onStop(){},onCancel(){}});
+  check(reopened.root.querySelector('.mvp-export-performance').value==='turbo','Turbo preference lost on reopen');
+  return {pass:true,checks:8,turboChecks:4,turboCopied:copies[1],scope:'Real DOM/localStorage/clipboard boundary with an explicitly simulated codec refusal; real codecs are verified by runWh06Export.',copied:copies[0]};
+ }finally{
+  dialog?.root.remove();reopened?.root.remove();
+  for(const [i,k]of [EXPORT_FPS_KEY,key,EXPORT_PERFORMANCE_KEY].entries())saved[i]===null?localStorage.removeItem(k):localStorage.setItem(k,saved[i]);
+  descriptor?Object.defineProperty(navigator,'clipboard',descriptor):delete navigator.clipboard;
+ }
+};
+
+// WH-07 timings use the product renderer without per-frame QA readback or ID overlays.
+// Quality/ordering remain separate gates in runWh06Export; no benchmark timing is a UI promise.
+window.wh07Blobs=new Map();
+window.runWh07Benchmark=async(options={})=>{
+ const rows=[],check=(v,m)=>{if(!v)throw Error(m);};
+ const pcm=new AudioBuffer({numberOfChannels:2,sampleRate:48000,length:48000*8});
+ for(let c=0;c<2;c++){const d=pcm.getChannelData(c);for(let i=0;i<d.length;i++)d[i]=.12*Math.sin(2*Math.PI*(c?660:440)*i/48000);}
+ const originalLoop=hostP.loop;hostP.loop=()=>{};
+ try{
+  const one=async(resolution,format,scheduling,run,warmup=false)=>{
+   stableMaterialExperiment=options.stableMaterial===true&&scheduling==='cooperative';
+   const probe=options.pipelineProbe===true&&scheduling==='cooperative';
+   const fps=60,frames=resolution==='4K'?90:240;
+   const c=state({...raw,wormholeWall:0,wormholeNebulaAmount:.65,wormholeNebulaDetail:.8,postFxFragmentAmount:.65});
+   const signal={...c.state.currentFrame,e:.99,eRatio:.9,densityProj:.9,melodyProj:.7,fxProj:.6,subEnergy:.6,bassEnergy:.5,subFlux:.3,bassFlux:.2,
+    perceptualSpectrum:Array.from({length:24},(_,i)=>.5+.2*Math.sin(i))};
+   Object.assign(State,{frames:Array.from({length:800},()=>signal),events:[],trackAnalysis:c.state.trackAnalysis,sampleRate:48000,hopSize:512,bpm:120,
+    duration:frames/fps,playbackFade:1,isPlaying:false,visualMode:'cosmic-wormhole',visualModeTransition:null,currentTime:0,exportTime:0,isExporting:false,videoBackplateActive:false});
+   const features={...c.state.currentFeatures,melody:.7,vocal:.6,fx:.6,density:.9,brightness:.6,tension:.7};
+   State.trackAnalysis={...State.trackAnalysis,features:Array.from({length:800},()=>features)};
+   Object.assign(State.visualTuning,c.state.visualTuning);Object.assign(State.targetTuning,c.state.targetTuning);
+   hostQuality.wormholeRenderer='offscreen';hostQuality.compactMaterialPreview=true;hostQuality.musicDisplay=undefined;
+   positionChanged?.(0);State.playbackFade=1;hostP.noLoop();
+   let profile,performanceReport;const backend=new WebCodecsBackend(hostP,hostP.canvas,{getAudioBuffer:()=>pcm},'WH07',null,scheduling,probe?CodecIsolationWorker:options.qualityQuantizer!==undefined&&scheduling==='cooperative'?qualityWorker(options.qualityQuantizer):options.predictiveDetail&&scheduling==='cooperative'?PredictiveDetailWorker:options.nativePackets&&scheduling==='cooperative'?NativePacketWorker:options.pairedEncoder&&scheduling==='cooperative'?PairedEncoderWorker:Mp4Worker,p=>{profile=p;});
+   const started=performance.now();
+   try{
+    const blob=await backend.start({resolution,aspectRatio:'16:9',fps,format,preflight:true,watermark:false,
+     ...(scheduling==='cooperative'?{performanceMode:'turbo'}:{}),
+     ...(format==='mp4'?{mp4VideoCodec:'vp9-10bit'}:{webmBitDepth:10,videoBitrate:resolution==='4K'?64000000:8000000})},()=>{},undefined,undefined,undefined,r=>{performanceReport=r;});
+    const elapsedMs=performance.now()-started;
+    check(!hostP.__plexusExportTarget&&!State.isExporting,'Benchmark cleanup failed');
+    const raster=hostP.canvas.dataset.exportRaster;check(raster==='exact-gpu-material','Benchmark did not use exact GPU material');
+    // All copies/inspection happen after the timed interval.
+    const name=`turbo-${resolution.toLowerCase()}-${format}-${scheduling}-${run}.${format}`;
+    if(!warmup){check(blob.size<128*1024*1024,'Benchmark artifact exceeds cap');
+     let isolation;
+     if(probe){isolation=JSON.parse(await blob.text());check(isolation.kind==='unencoded-pipeline-probe'&&isolation.frames===frames,'Invalid non-media completion token');}
+     else window.wh07Blobs.set(name,new Blob([await blob.arrayBuffer()],{type:blob.type}));
+     rows.push({name:probe?name.replace(/\.mp4$/,'.json'):name,resolution,format,scheduling,run,frames,fps,videoBitrate:resolution==='4K'?64000000:8000000,elapsedMs,bytes:blob.size,raster,profile,performanceReport,
+      ...(probe?{isolation,media:false,scope:'Actual producer/transfer/PCM path, no codec or file creation; timing floor only, never an accelerated export.'}:{})});}
+   }finally{await backend.discardResult();c.dispose();hostP.noLoop();}
+  };
+  for(const [resolution,format]of (options.mp4Only?[['720p','mp4'],['4K','mp4']]:[['720p','mp4'],['4K','mp4'],['720p','webm'],['4K','webm']])){
+   await one(resolution,format,'display',0,true);
+   for(let run=1;run<=3;run++)for(const scheduling of run%2?['display','cooperative']:['cooperative','display'])await one(resolution,format,scheduling,run);
+  }
+  return {pass:true,scope:'Short real GPU-rendered product export with constant synthetic music evidence; timings exclude QA pixel readback/artifact copies. No mobile/full-song/thermal guarantee.',rows};
+ }finally{stableMaterialExperiment=false;hostP.loop=originalLoop;hostP.noLoop();}
+};
+// Verify a reference stream-copy file with a decoder independent of native FFmpeg.
+window.verifyWh07Remux=async(data,frames)=>{
+ const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0)),blob=new Blob([bytes],{type:'video/mp4'});
+ const input=new Input({source:new BlobSource(blob),formats:ALL_FORMATS}),audioContext=new AudioContext();
+ const surface=new OffscreenCanvas(192,32),ctx=surface.getContext('2d',{willReadFrequently:true});
+ try{
+  const video=await input.getPrimaryVideoTrack(),audio=await input.getPrimaryAudioTrack();
+  if(!video||!audio||video.codec!=='vp9'||audio.codec!=='aac')throw Error('Unexpected reference remux streams');
+  const packets=new EncodedPacketSink(video),times=[],durations=[],types=[],coded=[];for await(const packet of packets.packets()){times.push(packet.timestamp);durations.push(packet.duration);types.push(packet.type);coded.push(packet);}
+  if(times.length!==frames)throw Error('Reference remux packet count');
+  const nativeIds=[];let nativeError,decoder;
+  const decoderConfig=await video.getDecoderConfig();
+  try{
+   decoder=new VideoDecoder({error:error=>{nativeError=error;},output:frame=>{
+    try{ctx.drawImage(frame,0,0);let id=0;for(let bit=0;bit<6;bit++)if(ctx.getImageData(bit*32+16,16,1,1).data[0]>128)id|=1<<bit;nativeIds.push(id);}
+    catch(error){nativeError=error;}finally{frame.close();}
+   }});decoder.configure(decoderConfig);
+   const until=performance.now()+30000;
+   for(const packet of coded){while(decoder.decodeQueueSize>=4&&!nativeError){if(performance.now()>until)throw Error('Native remux decoder timeout');await new Promise(r=>setTimeout(r,1));}if(nativeError)throw nativeError;decoder.decode(packet.toEncodedVideoChunk());}
+   await decoder.flush();if(nativeError)throw nativeError;
+  }finally{decoder?.close();}
+  const nativePass=nativeIds.length===frames&&nativeIds.every((id,i)=>id===i+1);
+  if(!nativePass)throw Error('Direct native remux IDs '+JSON.stringify(nativeIds));
+  const sink=new CanvasSink(video),decodedIds=[];
+
+  for(let i=0;i<frames;i++){
+   const frame=await sink.getCanvas(times[i]+.00001);if(!frame)return {pass:false,nativePass,nativeIds,seekFailure:{index:i,time:times[i]},times,durations,types,decoderCodec:decoderConfig.codec};
+   ctx.drawImage(frame.canvas,0,0);let id=0;for(let bit=0;bit<6;bit++)if(ctx.getImageData(bit*32+16,16,1,1).data[0]>128)id|=1<<bit;
+   if(id!==i+1)throw Error('Reference remux ID '+id+' != '+(i+1));decodedIds.push(id);
+  }
+  const sound=await audioContext.decodeAudioData(await blob.arrayBuffer());
+  const rms=Math.sqrt(sound.getChannelData(0).reduce((sum,v)=>sum+v*v,0)/sound.length);
+  if(sound.numberOfChannels!==2||rms<=.01)throw Error('Reference remux audio missing');
+  return {pass:true,nativePass,nativeIds,frames,decodedIds,times,videoCodec:video.codec,audioCodec:audio.codec,audioRms:rms,audioSamples:sound.length};
+ }finally{input.dispose();await audioContext.close();surface.width=surface.height=1;}
+};
+window.inspectWh07Packets=async(data,mime)=>{
+ const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
+ const input=new Input({source:new BlobSource(new Blob([bytes],{type:mime})),formats:ALL_FORMATS});
+ try{
+  const video=await input.getPrimaryVideoTrack(),config=await video.getDecoderConfig();
+  const copied=[],live=[],snapshotHashes=[];let size=0;
+  for await(const packet of new EncodedPacketSink(video).packets()){
+   const own=copyInspectionPacket(packet);copied.push(own);live.push(packet);size+=own.data.length;
+   if(copied.length>63||size>64*1024*1024)throw Error('Inspection packet limit');
+   snapshotHashes.push(await hash(own.data));
+  }
+  const afterHashes=[];for(const packet of live)afterHashes.push(await hash(packet.data));
+  const variants=[['container',config,{}],['software',{...config,hardwareAcceleration:'prefer-software'},{}],
+   ['hardware',{...config,hardwareAcceleration:'prefer-hardware'},{}],
+   ['explicit VP9',{codec:'vp09.02.51.10',codedWidth:config.codedWidth,codedHeight:config.codedHeight},{}],
+   ['without duration',config,{omitDuration:true}],['latency',{...config,optimizeForLatency:true},{}],
+   ['primaries 709',{...config,codec:inspectionVp9Color(config.codec,{primaries:1})},{}],
+   ['transfer 709',{...config,codec:inspectionVp9Color(config.codec,{transfer:1})},{}],
+   ['both 709',{...config,codec:inspectionVp9Color(config.codec,{primaries:1,transfer:1})},{}]];
+  const decoded=[];for(const [name,cfg,options]of variants)decoded.push({name,config:{...cfg,description:cfg.description?Array.from(new Uint8Array(cfg.description)):undefined},...await decodeInspectionPackets(copied,cfg,options)});
+  return {config:{...config,description:config.description?Array.from(new Uint8Array(config.description)):undefined},packets:copied.map((p,i)=>({type:p.type,timestamp:p.timestamp,duration:p.duration,bytes:p.data.length,sha256:snapshotHashes[i],liveAfterSha256:afterHashes[i]})),decoded};
+ }finally{input.dispose();}
+};
+window.runWh07CodecMatrix=()=>new Promise((resolve,reject)=>{
+ const worker=new CodecIsolationWorker(),timer=setTimeout(()=>{worker.terminate();reject(Error('Codec matrix deadline'));},240000);
+ const finish=()=>{clearTimeout(timer);worker.terminate();};
+ worker.onmessage=({data})=>{if(data.type==='codec_matrix_done'){finish();resolve(data);}else if(data.type==='codec_matrix_error'){finish();reject(Error(data.message));}};
+ worker.onerror=event=>{finish();reject(Error(event.message));};worker.postMessage({type:'codec_matrix'});
+});
+window.addEventListener('pagehide',()=>{pass?.dispose();hostP?.remove();fixtureP?.remove();contexts.forEach(c=>c.dispose());exactUrls.forEach(url=>URL.revokeObjectURL(url));},{once:true});
+
+
+// WH-07b5: exact same native VP9 payloads through independent consumers/containers.
+window.wh07InputObservations=[];window.wh07DetailBlobs=new Map();
+window.runWh07Detail=async(profile='reference',levelBoundary=false)=>{
+ let exportFailure;try{await window.runWh06Export({detailOnly:true,nativePackets:true,observeInputs:true,detailProfile:profile,levelBoundary});}
+ catch(error){exportFailure=String(error.message).slice(0,1000);}
+ const observation=window.wh07InputObservations.find(r=>r.inputs.length===8);
+ if(!observation)throw Error('No complete worker input observation');
+ if(observation.inputs.some((row,index)=>row.id!==index+1))throw Error('Worker input IDs already wrong');
+ const packets=observation.packets,hashes=await Promise.all(packets.map(p=>hash(p.data)));
+ const native=await decodeInspectionPackets(packets,observation.decoderConfig);
+ const color=observation.decoderConfig.colorSpace;
+ if(color?.primaries!=='bt709'||color?.matrix!=='bt709'||color?.fullRange!==true
+  ||!['bt709','iec61966-2-1'].includes(color?.transfer))throw Error('Unqualified observed SDR color space');
+ // Preserve the encoder's actual SDR metadata, matching the product FFmpeg tags.
+ const codec=observation.decoderConfig.codec.split('.').slice(0,4).concat(['01','01',color.transfer==='iec61966-2-1'?'13':'01','01','01']).join('.');
+ const meta={decoderConfig:{...observation.decoderConfig,codec}},containers=[];
+ const inspect=async(blob,name)=>{
+  const input=new Input({source:new BlobSource(blob),formats:ALL_FORMATS});
+  try{
+   const video=await input.getPrimaryVideoTrack(),config=await video.getDecoderConfig(),owned=[];
+   for await(const packet of new EncodedPacketSink(video).packets()){owned.push(copyInspectionPacket(packet));if(owned.length>63)throw Error('Detail packet count');}
+   const actualHashes=await Promise.all(owned.map(p=>hash(p.data)));
+   const decoded=await decodeInspectionPackets(owned,config);
+   const row={name,bytes:blob.size,codec:config.codec,packetHashes:actualHashes,payloadsIdentical:actualHashes.length===hashes.length&&actualHashes.every((v,i)=>v===hashes[i]),decoded};
+   window.wh07DetailBlobs.set(name,blob);containers.push(row);
+  }finally{input.dispose();}
+ };
+ for(const format of (levelBoundary?['webm','mp4','stage']:['webm','mp4'])){
+  const target=new BufferTarget(),output=new Output({target,format:format==='webm'?new WebMOutputFormat():new Mp4OutputFormat(format==='stage'?{fastStart:'fragmented',minimumFragmentDuration:1}:{})}),source=new EncodedVideoPacketSource('vp9');
+  output.addVideoTrack(source,{frameRate:levelBoundary?60:30});
+  try{await output.start();for(let i=0;i<packets.length;i++){
+   const p=packets[i];await source.add(new EncodedPacket(p.data,p.type,p.timestamp/1e6,p.duration/1e6),i===0?(format==='stage'?{decoderConfig:observation.decoderConfig}:meta):undefined);
+  }source.close();await output.finalize();if(target.buffer.byteLength>64*1024*1024)throw Error('Detail artifact cap');
+   await inspect(new Blob([target.buffer],{type:'video/'+(format==='stage'?'mp4':format)}),format==='stage'?'detail-stage.mp4':'detail-packets.'+format);
+  }finally{if(output.state!=='finalized'&&output.state!=='canceled')await output.cancel();}
+ }
+ const original=window.wh06ExportBlobs.get('export-000.mp4');if(!original)throw Error('Missing actual product-path file');
+ await inspect(original,'detail-product.mp4');
+ if(!containers.every(row=>row.payloadsIdentical))throw Error('Container changed VP9 payload');
+ return {pass:true,scope:levelBoundary?'Eight UHD60 pictures,native observation and reconstructed intermediate with same production mux options; no speed claim.':'One8-picture2160-square30fps synthetic exact-GPU clip. Readback observation may affect scheduling; no quality/speed promotion.',
+  profile,exportFailure,encoder:observation.config,decoder:observation.decoderConfig,inputs:observation.inputs,packetHashes:hashes,native,containers};
+};
+
+// WH-07b7: replay retained actual input PNGs without regenerating the renderer.
+window.wh07ReplayBlobs=new Map();
+window.runWh07Replay=async(request,name)=>{
+ const worker=new CodecIsolationWorker();let timer;
+ try{
+  const report=await new Promise((resolve,reject)=>{
+   timer=setTimeout(()=>reject(Error('Replay worker deadline')),150000);
+   worker.onerror=e=>reject(Error(e.message));worker.onmessage=({data})=>{
+    if(data.type==='quality_replay_done')resolve(data.report);
+    else if(data.type==='quality_replay_error')reject(Error(data.message));
+   };worker.postMessage({type:'quality_replay',request});
+  });
+  if(report.stage!=='complete')return {...report,packets:undefined};
+  const packetHashes=await Promise.all(report.packets.map(p=>hash(p.data)));
+  const decoded=await decodeInspectionPackets(report.packets,report.decoderConfig);
+  const target=new BufferTarget(),output=new Output({target,format:new WebMOutputFormat()}),source=new EncodedVideoPacketSource('vp9');
+  output.addVideoTrack(source,{frameRate:request.fps});
+  try{
+   await output.start();for(let i=0;i<report.packets.length;i++){
+    const p=report.packets[i];await source.add(new EncodedPacket(p.data,p.type,p.timestamp/1e6,1/request.fps),i===0?{decoderConfig:report.decoderConfig}:undefined);
+   }source.close();await output.finalize();if(target.buffer.byteLength>64*1024*1024)throw Error('Replay file cap');
+   window.wh07ReplayBlobs.set(name,new Blob([target.buffer],{type:'video/webm'}));
+  }finally{if(output.state!=='finalized'&&output.state!=='canceled')await output.cancel();}
+  const packetMeta=report.packets.map(({data,...meta})=>({...meta,bytes:data.length}));
+  return {...report,packets:packetMeta,packetHashes,decoded,name};
+ }finally{clearTimeout(timer);worker.terminate();}
+};
 </script></html>

@@ -1,18 +1,103 @@
 # ADR-012: Immutable export job and isolated render runtime
 
+WH-07a (2026-11-08) adds a device/job throughput preference and one bounded
+terminal performance observation through the existing facade. Qualified WebM
+may use event-driven admission and task yields; requested Turbo for MP4 retains
+Economy with an explicit promotion reason. The exact frame barrier, two-frame
+limit, PCM/OPFS ownership and single job state machine remain. See
+[WH-07a](../audits/wormhole-wh07-turbo.md).
+
+WH-07b3 (2026-11-08) preserves native VP9 color metadata in the existing MP4
+worker's video-copy finalizer, with SDR defaults only when unspecified. The pure
+export metadata leaf adds no resource owner, wire message, queue or pixel
+conversion; Economy/all-key protection remains until a separately qualified
+MP4 Turbo candidate. See the same audit for packet/decoder and actual-file proof.
+
+
+WH-07b9 extends the existing pure `ExportPreparation` level policy with a
+finite MP4 stream-copy level argument. The MP4 worker owns native-level and
+prefix-rate/four-packet-burst observations, storing four numbers, not packet
+copies. The policy preserves the higher native level, rejects unsupported bounds
+and adds no resource, protocol, clock or preference owner. Existing OPFS and
+PCM-to-AAC finalization remain. This is metadata preservation, not a new encoding
+profile or full bitstream certification. See the same WH-07 audit.
+
+WH-06c1 (2026-11-08) adds an observational export diagnostic response and a
+UI-owned 30/60 fps preference. The existing coordinator, exact-source frame
+barrier, codec acceptance, queue bounds and OPFS lifetimes remain authoritative.
+It introduces no second job state machine, new WASM codec or silent fallback.
+See [diagnostic ownership and acceptance](../audits/wormhole-wh06c1-export-diagnostics.md).
+
+
 ## Status
 
-Proposed by T01 on 2026-10-23; not implemented. Integration owner: this chat.
+WH-06b (2026-11-08) integrates the internal exact source through
+HostExportFramePort, not the retired isolated product mode. Export owns begin,
+contiguous index/fps, Stop/Cancel, encoder/PCM/OPFS and target teardown. Visuals
+own cloned frame input, native pairing, the one PostFX completion seam and worker
+lease disposal. The target is retained until redraw/deferred writes quiesce.
+No mutable State swap, async p5.draw, new product runtime selector or RAM gate.
+Optional VP9 10-bit MP4 now uses independent pictures after a retained-detail
+regression was independently decoded. See [WH-06b](../audits/wormhole-wh06b-export-integration.md).
+Earlier task-scoped statements below retain their historical scope.
+
+WH-06a (2026-11-08) delivers the internal exact resolved-frame source under the
+existing common visual session, without restoring the isolated product mode.
+Its broker supplies a job/stamp-bound full-size image and captured values, one
+request OR lease, explicit abort/deadlines/release and pixel-stable repeats.
+No encoder, PCM, OPFS, workspace lock or export facade is changed. WH-06b must
+inject this source, await an explicit frame-completion barrier and preserve the
+existing integrated job controls/output checks. A mid-job GPU failure must not
+silently re-anchor the animation; a new compatible job is required instead.
+See [WH-06a scope, evidence and next gates](../audits/wormhole-wh06a-exact-source.md).
+
+WH-01 (2026-11-07) records the [common render contract](../audits/wormhole-wh01-contract-baseline.md).
+Future exact adapters consume the common session internally under the existing
+export coordinator. This does not reinstate MVP's isolated product choice,
+workspace concurrency or fixed admission. Job/encoder/PCM/OPFS and Stop/Cancel
+stay export-owned. Production integration remains WH-06 with output acceptance.
+
+WH-03a's shared preparation arithmetic is also consumed by the retained
+private context. No snapshot, PCM, job, encoder, async lease or export UI
+ownership changes. In particular, the synchronous borrowed frame view cannot
+be retained as an immutable export snapshot. Canonical sampling stays WH-03b.
+
+T19e retired the isolated runtime and its dependent UI from MVP export. The
+MVP uses Compatible, with compact export status and workspace locking through
+cleanup. The isolated runtime remains available to research fixtures. See the
+[retirement record](../features/export-lifecycle.md#scheduled-retirement-from-mvp-export).
+
+T01 proposed this architecture on 2026-10-23 and T19b partially implemented
+it on 2026-10-29 as an opt-in MVP mode. T19c4 added the minimizable panel.
+T19c5 used the frozen job to enable concurrent editing, playback and track
+replacement. The descriptions below record that implementation and the
+remaining architecture proposal.
+T19a (2026-10-29) hardens the existing export lifecycle and serial worker startup
+without accepting the complete proposed architecture. Integration owner: this chat.
 Owners: export, visuals/state contracts, MVP facade/UI, build.
 Related: [ADR-011](ADR-011-shared-wormhole-frame-context.md),
 [plan](../audits/xr-development-plan.md), [baseline](../audits/xr-development-baseline.md).
 
+Delivered prerequisite: [T19a lifecycle contract](../features/export-lifecycle.md).
+Compatible retains the global render-state path and reserves the workspace until
+export settles. See the [T19c5 workflow](../features/export-lifecycle.md#t19c5-background-work-during-isolated-export-2026-11-04).
+T19a was accepted on 2026-10-29. The user's additional conditional WASM export
+request is [scheduled across T19b/T19c/T20a](../features/export-lifecycle.md#scheduled-export-acceleration---user-direction-2026-10-29).
+It grants no second render pipeline, codec replacement or unmeasured speed claim.
+
+T19c1/c2 add configuration-specific codec admission, configurable planning limits,
+bounded copies/pools and owned-file cleanup. T19c3 adds document-local finished-file
+release after explicit download-finished confirmation and actual-output acceptance
+fixtures. Durable cross-tab/orphan quota management, complete format/dense-scene
+acceptance and reliable peak-memory evidence remain open. The delivered resource
+policy is described in the [T19c3 contract](../features/export-lifecycle.md#t19c3---real-output-acceptance-and-explicit-cache-release-2026-10-31).
+
 ## Problem
 
-WebCodecsBackend.start calls p5.noLoop, assigns the export target, writes global
-State.isExporting/exportTime and redraws the same renderer. Encoding in a worker does not isolate
-that rendering from editing. Current ExportBackend has start/progress, stopAndSave and cancel;
-worker messages have no job ID. A minimizable panel alone cannot provide safe background editing.
+In Compatible, WebCodecsBackend.start calls p5.noLoop, assigns the export target,
+writes global State.isExporting/exportTime and redraws the same renderer. Isolated
+jobs own a private rendering context and a frozen input lease. The worker encoder
+still uses start/progress, stopAndSave and cancel without job IDs.
 
 ## Proposed job and snapshot boundary (T19)
 

@@ -1,3 +1,6 @@
+import type { ExportPerformanceObserver } from '../../export/ExportPerformance';
+import type { ExportDiagnosticObserver } from '../../export/ExportDiagnostics';
+import { findActiveAutomationPoint } from '../../automation/performanceAutomationRuntime';
 import { AudioEngine } from '../../audio/AudioEngine';
 import { generatePerformancePlan } from '../../automation/performancePlanGenerator';
 import { generateVisualOsPerformancePlan } from '../../automation/visualOsPlanLoader';
@@ -5,6 +8,7 @@ import { shouldUseVisualOs, stylePackForVisualMode } from '../../automation/gene
 import { applyMvpWormholePreset } from '../../automation/applyMvpWormholePreset';
 import { clampMorphScale, computeMaxMorphScale } from '../../automation/morphScale';
 import { AutomationPlanViewCache } from '../../automation/automationPlanView';
+import { AutomationTuningTimeline } from '../../automation/AutomationTuningTimeline';
 import { WormholeSpiralAutomation } from '../../automation/WormholeSpiralAutomation';
 import {
     constrainAutomationPointTime,
@@ -17,7 +21,8 @@ import {
     type AutomationPointEdit
 } from '../../automation/automationPlanEditing';
 import { resolveAutomationTrigger } from '../../automation/performanceAutomationRuntime';
-import { computeAndPublishSemanticPlan, snapshotSemanticBaseTuning } from '../semanticPlanRuntime';
+import { computeAndPublishSemanticPlan, restoreSemanticBaseTuning, snapshotSemanticBaseTuning } from '../semanticPlanRuntime';
+import { isSemanticTuningActive } from '../semanticAutomationPolicy';
 import { setActiveVisualTransitionComponent } from '../../state/visualTransitionState';
 import { featureFlags } from '../../config/featureFlags';
 import { cloneDefaultVisualTuning, type VisualTuningKey } from '../../config/visualTuning';
@@ -33,6 +38,7 @@ import { computeAudioContentHash } from './audioContentHash';
 import { normalizeSessionSnapshot, type SessionCheckpoint, type WorkspaceSnapshot } from './sessionCheckpoint';
 import { ExportCapabilityDetector } from '../../export/ExportCapabilityDetector';
 import { WebMExporter, type ExportConfig } from '../../export/WebMExporter';
+import { clearFinishedExportCache, getExportCacheSummary } from '../../export/ExportStorageLease';
 import { State } from '../../state/store';
 import type { DramaturgyActivityLevel, DramaturgyVariantMode, PerformanceAutomationPlan, PerformanceAutomationPoint, VisualTuningConfig } from '../../types';
 
@@ -63,14 +69,50 @@ export interface MvpVisualControllerCallbacks {
  * State.editedPerformancePlan / State.targetTuning, so a track opened in both UIs stays consistent.
  */
 export class MvpVisualController {
+    private readonly finiteAutomation = new AutomationTuningTimeline();
+    private frameAutomationPlan: PerformanceAutomationPlan | null = null;
+    private frameAutomationTime = NaN;
+    private finiteSeed: VisualTuningConfig | undefined;
+    private finiteAnalysis: unknown;
+    private finiteRevisionApplied = -1;
+    private lastTriggeredPointReference: PerformanceAutomationPoint | null = null;
+    private appliedAutomationPoint: PerformanceAutomationPoint | null = null;
     private readonly spiralAutomation = new WormholeSpiralAutomation();
-    private readonly spiralPreset = (name: string) => State.preloadedPresets[name];
+    private readonly spiralPreset = (name: string) => this.presetCache.get(name);
     private readonly resolveSpiralTuning = (raw: VisualTuningConfig, out: VisualTuningConfig) => resolveMetaTuning(raw, this.macros, this.advancedBoosts, out);
 
-    applyAutomatedSpiral(songTime: number, tuning: VisualTuningConfig) {
+    prepareAutomationFrame(): void {
+        const plan = this.getAutomationPlanView();
+        this.frameAutomationPlan = plan; this.frameAutomationTime = State.currentTime;
+        this.configureFiniteAutomation(plan);
+        const active = findActiveAutomationPoint(plan, State.currentTime);
+        if (active && active === this.appliedAutomationPoint && this.finiteRevisionApplied !== this.finiteAutomation.revision
+            && this.finiteAutomation.applyCanonicalTarget(active, State.targetTuning)) {
+            this.snapshotSemanticBase(); this.finiteRevisionApplied = this.finiteAutomation.revision;
+        }
+        this.tick(plan);
+    }
+    private configureFiniteAutomation(plan = this.getAutomationPlanView()): void {
+        if (this.finiteAnalysis !== State.trackAnalysis || !this.finiteSeed) {
+            this.finiteAnalysis = State.trackAnalysis;
+            const semanticActive = isSemanticTuningActive(featureFlags, this.hasTimeBasedSemanticPlan(), State.visualChoreography !== null);
+            this.finiteSeed = { ...(semanticActive ? State.semanticBaseTuning ?? State.targetTuning : State.targetTuning) };
+        }
+        this.finiteAutomation.configure(plan, this.spiralPreset, this.tuningSignature(), this.resolveSpiralTuning, this.finiteSeed);
+    }
+    applyAutomatedTuning(time: number, out: VisualTuningConfig, target: VisualTuningConfig): boolean {
+        const plan = this.frameAutomationTime === time ? this.frameAutomationPlan : this.getAutomationPlanView();
+        if (findActiveAutomationPoint(plan, time) !== this.appliedAutomationPoint) return false;
+        if (this.frameAutomationTime !== time) this.configureFiniteAutomation(plan);
+        return this.finiteAutomation.apply(time, out, target);
+    }
+    applyAutomatedSpiral(songTime: number, tuning: VisualTuningConfig, resolvedBase?: VisualTuningConfig) {
         if (State.visualMode !== 'cosmic-wormhole') return null;
-        this.spiralAutomation.configure(this.getAutomationPlanView(), this.spiralPreset, this.tuningSignature(), this.resolveSpiralTuning);
-        this.spiralAutomation.apply(songTime, tuning);
+        const plan = this.frameAutomationTime === songTime ? this.frameAutomationPlan : this.getAutomationPlanView();
+        const finite = plan?.points.some(p => p.cuePlacement);
+        if (finite && this.frameAutomationTime !== songTime) this.configureFiniteAutomation(plan);
+        this.spiralAutomation.configure(plan, this.spiralPreset, this.tuningSignature(), this.resolveSpiralTuning, finite ? this.finiteSeed : undefined);
+        this.spiralAutomation.apply(songTime, tuning, resolvedBase ?? this.getBoostedTuning(State.targetTuning));
         return this.spiralAutomation.transitionAnchor;
     }
     private readonly engine: AudioEngine;
@@ -107,6 +149,7 @@ export class MvpVisualController {
     private exportP5Instance: unknown = null;
     private exportCanvas: HTMLCanvasElement | null = null;
     private currentExporter: WebMExporter | null = null;
+    private exportCacheClearing: Promise<{ removed: number; remaining: number }> | null = null;
     private activityLevel: DramaturgyActivityLevel = 'balanced';
     private variantMode: DramaturgyVariantMode = 'paired';
 
@@ -146,6 +189,7 @@ export class MvpVisualController {
             this.callbacks.onSessionNotice?.('Browser storage is blocked. Could not discard the previous history checkpoint; retry after enabling storage.');
             return;
         }
+        if (State.visualMode === 'cosmic-wormhole') restoreSemanticBaseTuning(this.hasTimeBasedSemanticPlan());
         this.currentFile = file;
         this.currentFileHash = null;
         this.sessionDirty = false;
@@ -350,6 +394,12 @@ export class MvpVisualController {
         return `${import.meta.env.BASE_URL}visual-tuning-presets/${encodeURIComponent(fileName)}`;
     }
 
+    private async fetchPreset(name: string): Promise<unknown> {
+        const response = await fetch(this.presetUrl(name), { cache: 'no-store' });
+        if (!response.ok) throw new Error(String(response.status));
+        return response.json();
+    }
+
     private async preloadPresetsForPlan(plan: PerformanceAutomationPlan | null): Promise<void> {
         if (!plan?.points.length) return;
         const loadRevision = this.loadRevision;
@@ -357,12 +407,11 @@ export class MvpVisualController {
         await Promise.all(uniquePresets.map(async (preset) => {
             if (this.presetCache.has(preset)) return;
             try {
-                const response = await fetch(this.presetUrl(preset), { cache: 'no-store' });
-                if (!response.ok) throw new Error(String(response.status));
-                const payload = await response.json();
+                const payload = await this.fetchPreset(preset);
                 if (loadRevision === this.loadRevision) this.presetCache.set(preset, payload);
             } catch { /* opportunistic */ }
         }));
+        if (loadRevision === this.loadRevision) this.configureFiniteAutomation();
     }
 
     private async loadAndApplyPreset(fileName: string, point: PerformanceAutomationPoint): Promise<void> {
@@ -371,14 +420,13 @@ export class MvpVisualController {
         try {
             let payload = this.presetCache.get(fileName);
             if (payload === undefined) {
-                const response = await fetch(this.presetUrl(fileName), { cache: 'no-store' });
-                if (!response.ok) throw new Error(String(response.status));
-                payload = await response.json();
+                payload = await this.fetchPreset(fileName);
                 if (!this.isCurrentRequest(loadRevision, planRevision)) return;
                 this.presetCache.set(fileName, payload);
             }
             if (!this.isCurrentRequest(loadRevision, planRevision)) return;
             if (point.id !== this.lastTriggeredAutomationPointId) return; // superseded by a later trigger
+            if (findActiveAutomationPoint(this.getAutomationPlanView(), State.currentTime) !== point) return;
             this.applyAutomationPreset(payload, point);
         } catch { /* preset unavailable; keep current tuning */ }
     }
@@ -392,7 +440,12 @@ export class MvpVisualController {
      * same whichever UI drives it.
      */
     private applyAutomationPreset(payload: unknown, point: PerformanceAutomationPoint): void {
+        restoreSemanticBaseTuning(this.hasTimeBasedSemanticPlan());
+        this.configureFiniteAutomation();
+        this.appliedAutomationPoint = point;
         applyMvpWormholePreset(State.targetTuning, payload, point);
+        this.finiteAutomation.applyCanonicalTarget(point, State.targetTuning);
+        this.finiteRevisionApplied = this.finiteAutomation.revision;
         // Re-base the ADR-003/004 semantic layer's anchor on this point's own fully-resolved
         // tuning, mirroring DashboardUI.loadVisualPreset's own re-snapshot after
         // applyPerformancePreset. Without this, the slow modulation channel keeps modulating
@@ -435,6 +488,7 @@ export class MvpVisualController {
     }
 
     getDuration(): number { return State.duration; }
+    getTrackContentHash(): string | null { return this.currentFileHash; }
     getAudioBuffer(): AudioBuffer | null { return this.engine.getAudioBuffer(); }
     isScrubbing(): boolean { return this.scrubPreviewTime !== null; }
 
@@ -831,7 +885,7 @@ export class MvpVisualController {
         const snapped = State.snapToGrid
             ? snapTimeToNearestGrid(proposedTime, State.trackAnalysis.bars, State.duration)
             : proposedTime;
-        point.time = constrainAutomationPointTime(plan, id, point.morphDurationSec, snapped, State.duration);
+        updateAutomationPointById(plan, id, { time: constrainAutomationPointTime(plan, id, point.morphDurationSec, snapped, State.duration) });
         plan.points.sort((a, b) => a.time - b.time);
         State.performancePlanEdited = true;
         this.lastTriggeredAutomationPointId = null;
@@ -902,9 +956,9 @@ export class MvpVisualController {
 
     // ─── Per-frame tick (called from the renderer host's updateDashboard hook) ─
 
-    tick(): void {
-        const plan = this.getAutomationPlanView();
-        const result = resolveAutomationTrigger(plan, State.currentTime, this.lastTriggeredAutomationPointId);
+    tick(plan = this.getAutomationPlanView()): void {
+        const activeReference = findActiveAutomationPoint(plan, State.currentTime);
+        const result = resolveAutomationTrigger(plan, State.currentTime, activeReference === this.lastTriggeredPointReference ? this.lastTriggeredAutomationPointId : null);
         switch (result.kind) {
             case 'empty':
                 setActiveVisualTransitionComponent('automation', null);
@@ -917,6 +971,7 @@ export class MvpVisualController {
                 return;
             case 'trigger':
                 this.lastTriggeredAutomationPointId = result.point.id;
+                this.lastTriggeredPointReference = result.point;
                 // Marks this point as the live transition source so CosmicWormholeIdentity's
                 // transition-disturbance envelope actually fires (it no-ops on a null id) --
                 // without this, the wormhole still eases the raw numbers via applyTuningMorph, but
@@ -938,25 +993,54 @@ export class MvpVisualController {
         return State.duration > 0 && Boolean(this.exportP5Instance && this.exportCanvas);
     }
 
-    async startExport(config: ExportConfig, onProgress: (progress: number) => void): Promise<Blob> {
-        if (!this.canExport() || this.currentExporter) throw new Error('Export is not available right now.');
+    async startExport(config: ExportConfig, onProgress: (progress: number) => void, onDiagnostic?: ExportDiagnosticObserver, onPerformance?: ExportPerformanceObserver): Promise<Blob> {
+        if (!this.canExport() || this.currentExporter || this.exportCacheClearing) throw new Error('Export is not available right now.');
         this.markSessionChanged();
-        const wasPlaying = State.isPlaying;
-        if (wasPlaying) this.engine.stop(false);
+        if (State.isPlaying) this.engine.stop(false);
 
-        const exporter = new WebMExporter(this.exportP5Instance, this.exportCanvas!, this.engine, null);
+        // Pass the supported MVP options only, including when given an old export config.
+        const { resolution, aspectRatio, fps, watermark, trackName } = config;
+        const mp4 = config.format === 'mp4';
+        const p5 = this.exportP5Instance, canvas = this.exportCanvas!;
+        const observe: ExportDiagnosticObserver = report => { if (this.currentExporter === exporter) onDiagnostic?.(report); };
+        const observePerformance: ExportPerformanceObserver = report => { if (this.currentExporter === exporter) onPerformance?.(report); };
+        const exporter = mp4
+            ? new WebMExporter(p5, canvas, this.engine, null, {
+                onDiagnostic: observe, onPerformance: observePerformance,
+                createMp4Backend: async name => {
+                    const [{ WebCodecsBackend }, { default: Mp4Worker }] = await Promise.all([
+                        import('../../export/WebCodecsBackend'), import('../../export/mp4-export.worker.ts?worker'),
+                    ]);
+                    return new WebCodecsBackend(p5, canvas, this.engine, name, null, 'display', Mp4Worker);
+                },
+            })
+            : new WebMExporter(p5, canvas, this.engine, null, {onDiagnostic:observe,onPerformance:observePerformance});
         this.currentExporter = exporter;
         try {
-            return await exporter.startExport(config, onProgress);
+            const encoding = mp4 ? {
+                format: 'mp4' as const,
+                ...(config.mp4VideoCodec === 'vp9-10bit' ? { mp4VideoCodec: 'vp9-10bit' as const } : {}),
+            } : {
+                ...(resolution === '4K' ? { preflight: true, videoBitrate: 64_000_000 } : {}),
+                ...(config.webmBitDepth === 10 ? { webmBitDepth: 10 as const } : {}),
+            };
+            return await exporter.startExport({ resolution, aspectRatio, fps, watermark, trackName, ...encoding, ...(config.performanceMode ? {performanceMode:config.performanceMode} : {}) }, progress => {
+                if (this.currentExporter === exporter) onProgress(progress);
+            });
         } finally {
             if (this.currentExporter === exporter) this.currentExporter = null;
         }
     }
 
     stopAndSaveExport(): void { this.currentExporter?.stopAndSave(); }
-    cancelExport(): void { this.currentExporter?.cancelExport(); this.currentExporter = null; }
+    cancelExport(): void { this.currentExporter?.cancelExport(); }
+    getExportCacheSummary() { return getExportCacheSummary(); }
+    clearExportCache() {
+        if (this.currentExporter) return Promise.reject(new Error('Wait for the active export to finish.'));
+        return this.exportCacheClearing ??= clearFinishedExportCache().finally(() => { this.exportCacheClearing = null; });
+    }
 
     static async detectExportCapabilities() {
-        return ExportCapabilityDetector.detectCapabilities();
+        return ExportCapabilityDetector.detectMvpCapabilities();
     }
 }

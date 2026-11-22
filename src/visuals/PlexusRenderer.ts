@@ -1,29 +1,33 @@
 import p5 from 'p5';
+import type { MusicDisplaySettings } from '../types/MusicDisplay';
 import { State } from '../state/store';
 import { Particle } from './Particle';
 import { Shockwave } from './Shockwave';
 import { featureFlags } from '../config/featureFlags';
-import { applyTuningMorph, tuneAudioValue, tuningMorphDeltaSec, visualTuningKeys, writeModulationBus } from '../config/visualTuning';
+import { tuneAudioValue, tuningMorphDeltaSec, visualTuningKeys } from '../config/visualTuning';
 import { PausedPreviewGate } from './PausedPreviewGate';
 import { P5RendererBackend } from './P5RendererBackend';
 import type { AudioEngine } from '../audio/AudioEngine';
-import type { AudioFrame, MotifChoreographyFrame as ChoreographyFrame, VisualChoreographyPlan, VisualCueKind, VisualFeatureFrame, VisualMode, VisualTuningConfig } from '../types';
+import type { VisualCueKind, VisualTuningConfig } from '../types';
 import { VisualDirectorFSM } from './VisualDirectorFSM';
-import { resolveSemanticState } from '../semantics';
+import { HostVisualFramePreparation } from './HostVisualFramePreparation';
+import { publishAnalysisFrame, decayHostAnalysisFrame, prepareFrameSignals, borrowResolvedWormholeFrame } from './VisualFramePreparation';
 import type { StyleRegistry } from './StyleRegistry';
 import type { SemanticRuntimeAdapter } from '../semantics';
 import { ShockwaveLifecycle } from './ShockwaveLifecycle';
 import type { ChoreographyFrame as SemanticScoreFrame } from '../types/semantics';
-import { motifTransitionId, semanticScoreTransitionId } from './VisualTransitionIdentity';
+import { semanticScoreTransitionId } from './VisualTransitionIdentity';
 import { setActiveVisualTransitionComponent } from '../state/visualTransitionState';
-import { IdentityTransitionController, type IdentityDraw } from './IdentityTransitionController';
+import { IdentityTransitionController, computeCrossfadeAlpha, type IdentityDraw } from './IdentityTransitionController';
+import { WorkerIdentityTransition } from './WorkerIdentityTransition';
+import { ExactExportFrameBridge, type ExactFrameSource } from './ExactExportFrameBridge';
 import { WormholeRasterPass } from './WormholeRasterPass';
 import { P5RenderTargetCompositor } from './P5RenderTargetCompositor';
 import { PostFxPipeline } from './PostFxPipeline';
-import { BEAT_DECAY_PER_FRAME, CUE_DECAY_PER_FRAME, DENSE_IMPACT_DECAY_PER_FRAME } from './transientDecay';
+import { VisualTransientSampler, advancePlaybackFade, integratedFadeFrames } from './transientDecay';
 import { TemporalFragmentationEffect } from './TemporalFragmentationEffect';
 import type { PostFxSurfaceHost } from './CanvasPostFxSurface';
-import type { WormholeHostRasterSource } from '../types/WormholeHostFrame';
+import type { WormholeHostRasterSource, WormholeHostFrame } from '../types/WormholeHostFrame';
 
 export class SemanticRendererBridge {
     private semanticAdapter?: SemanticRuntimeAdapter;
@@ -40,6 +44,9 @@ export class SemanticRendererBridge {
         return this.semanticAdapter?.hasPlan() ?? false;
     }
 
+    getBaseTuning(): Readonly<VisualTuningConfig> | null { return this.semanticAdapter?.getBaseTuning?.() ?? null; }
+    restoreBaseTuning(target: VisualTuningConfig): void { this.semanticAdapter?.restoreBaseTuning?.(target); }
+
     updateSemantic(timeSec: number, targetTuning: VisualTuningConfig): string | null {
         if (!this.semanticAdapter) return null;
         const frame = this.semanticAdapter.update(timeSec, targetTuning);
@@ -54,6 +61,8 @@ export class SemanticRendererBridge {
 /** Structural subset of DashboardUI (and any lighter host, e.g. the MVP UI) that the renderer loop needs. */
 export interface PlexusRendererHost {
     updateDashboard(): void;
+    prepareAutomationFrame?(): void;
+    applyAutomatedTuning?(time: number, out: VisualTuningConfig, target: VisualTuningConfig): boolean;
     setExportTarget(p5Instance: any, canvas: HTMLCanvasElement): void;
     /**
      * Optional final transform applied to State.targetTuning immediately before it's used as the
@@ -68,7 +77,7 @@ export interface PlexusRendererHost {
      */
     getTuningForMorph?(rawTuning: VisualTuningConfig): VisualTuningConfig;
     /** Host-owned absolute spiral channel, after the normal morph; receives the same live/export clock. */
-    applyAutomatedSpiral?(songTime: number, tuning: VisualTuningConfig): import('../types').VisualTransitionAnchor | null;
+    applyAutomatedSpiral?(songTime: number, tuning: VisualTuningConfig, resolvedBase?: VisualTuningConfig): import('../types').VisualTransitionAnchor | null;
 }
 
 export interface PlexusRendererOptions {
@@ -79,11 +88,15 @@ export interface PlexusRendererOptions {
         readonly maxBackingLongEdge: number;
         /** Device preference, independent of artistic tuning and presets. */
         readonly wormholeRenderer?: 'compatible' | 'webgl' | 'offscreen';
+        readonly musicDisplay?: MusicDisplaySettings;
     };
     /** Smaller material rasters for compact/mobile previews; exports retain their own budget. */
     compactMaterialPreview?: boolean;
-    /** MVP live preview only. Export remains synchronous and never consumes an asynchronous bitmap. */
+    /** Preview source; its latest-wins images never enter export. */
     createWormholeWorker?: (invalidate: () => void) => WormholeHostRasterSource;
+    /** Composition-root factory for a separate, job-bound exact worker. */
+    createExactWormholeSource?: () => ExactFrameSource;
+    onWormholeRasterChange?: (kind: string) => void;
     /** When provided, the canvas tracks this container-relative size instead of the full browser window. */
     getPreviewSize?: () => { width: number; height: number };
     /** Caps the p5 backing-store pixel density independently of devicePixelRatio (perf policy). */
@@ -118,16 +131,22 @@ export function startPlexusRenderer(
         let canvasRevision = 0;
         const wormholeRaster = new WormholeRasterPass(() => { canvasRevision++; pausedPreview.invalidate(); });
         let workerRaster: WormholeHostRasterSource | null = null;
+        let reportedRaster = '';
+        const pairedTransition = new WorkerIdentityTransition();
+        let renderPostFrame: Readonly<WormholeHostFrame> | null = null;
+        let forceSynchronousWormhole = false;
         let workerUsed = false, activeRaster = 'compatible', workerNeedsMainSync = false;
         const drawIdentity: IdentityDraw = (identity, target, particles, shockwaves, context) => {
+            const musicDisplay=options?.previewQuality?.musicDisplay;
+            if(identity.id==='cosmic-wormhole') (identity as {setMusicDisplay?(s?:MusicDisplaySettings):void}).setMusicDisplay?.(musicDisplay);
             const mode = options?.previewQuality?.wormholeRenderer ?? 'compatible';
-            if (mode === 'offscreen' && !State.isExporting && identity.id === 'cosmic-wormhole'
+            if (mode === 'offscreen' && !forceSynchronousWormhole && !State.isExporting && identity.id === 'cosmic-wormhole'
                 && target instanceof P5RendererBackend && options?.createWormholeWorker) {
                 wormholeRaster.suspend();
                 workerRaster ??= options.createWormholeWorker(() => { canvasRevision++; pausedPreview.invalidate(); });
                 workerUsed = true;
                 if (workerRaster.draw(State, target, (identity as { depthCueStrength?: number }).depthCueStrength ?? 0,
-                    State.videoBackplateActive, State.isPlaying)) {
+                    State.videoBackplateActive, State.isPlaying,musicDisplay)) {
                     activeRaster = workerRaster.rasterKind; workerNeedsMainSync = true; return;
                 }
             }
@@ -136,11 +155,12 @@ export function startPlexusRenderer(
             }
             wormholeRaster.draw(identity, target, particles, shockwaves, context,
                 mode === 'webgl' ? 'webgl' : 'compatible', State.videoBackplateActive);
-            activeRaster = mode === 'offscreen' && !State.isExporting ? 'fallback' : wormholeRaster.rasterKind;
+            activeRaster = mode === 'offscreen' && !State.isExporting
+                ? identity.id === 'cosmic-wormhole' ? 'fallback' : 'native' : wormholeRaster.rasterKind;
         };
         // p5 owns the render lifecycle; a GPU context must not survive removal of this renderer.
         const remove = p.remove?.bind(p);
-        if (remove) p.remove = () => { workerRaster?.dispose(); wormholeRaster.dispose(); remove(); };
+        if (remove) p.remove = () => { exactExport.dispose(); workerRaster?.dispose(); wormholeRaster.dispose(); pairedTransition.reset(); compositor?.dispose(); postFxPipeline.dispose(); remove(); };
 
         // Effective pixel density for a given CSS size: pixelRatioCap bounds the ratio, then
         // maxBackingLongEdge (if set) reduces it further so the backing store's long edge never
@@ -179,6 +199,9 @@ export function startPlexusRenderer(
         let currentCueIdx = 0;
         let currentTargetFrameRate = 60;
         let lastTuningTime: number | null = null;
+        let lastEnvelopeTime: number | null = null;
+        let lastEnvelopeExport = State.isExporting;
+        const transientSampler = new VisualTransientSampler();
         let lastTuningClockWasExport = State.isExporting;
         const compactMaterialPreview = () => getPreviewPolicy()?.compactMaterialPreview ?? false;
         const backend = new P5RendererBackend(p, compactMaterialPreview);
@@ -187,17 +210,32 @@ export function startPlexusRenderer(
         let compositor: P5RenderTargetCompositor | null = null;
         // Renderer-owned post chain (ADR-007). Buffers are allocated lazily on the first active
         // frame, so an untouched Post FX section costs nothing.
-        const postFxPipeline = new PostFxPipeline([new TemporalFragmentationEffect()]);
+        const workerPostState = { visualTuning: State.visualTuning, directorOutput: State.directorOutput,
+            modulation: State.modulation, isPlaying: false, isExporting: false };
+        const readPostState = () => {
+            const frame = renderPostFrame;
+            if (!frame) return State;
+            workerPostState.visualTuning = frame.visualTuning; workerPostState.directorOutput = frame.directorOutput;
+            workerPostState.modulation = frame.modulation; workerPostState.isPlaying = frame.isExporting ? false : State.isPlaying;
+            workerPostState.isExporting = frame.isExporting;
+            return workerPostState;
+        };
+        const postFxPipeline = new PostFxPipeline([new TemporalFragmentationEffect(readPostState)], undefined, readPostState);
 
-        // Semantic resolver (ADR-003): a monotonic cursor over the choreography frames plus a
-        // memo so the resolver only recomputes when the active frame, style, or base changes —
-        // not 60x/sec over an unchanged section.
-        let choreoCursor = 0;
-        let lastChoreoTime = -1;
-        let lastResolvedChoreography: ChoreographyFrame | null = null;
-        let lastResolvedStyle: VisualMode | null = null;
-        let lastResolvedBase: VisualTuningConfig | null = null;
-        let lastChoreoPlanRef: VisualChoreographyPlan | null = null;
+        const exactExport = new ExactExportFrameBridge(() => {
+            if (options?.previewQuality?.wormholeRenderer !== 'offscreen' || !options.createExactWormholeSource
+                || typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return null;
+            workerRaster?.dispose(); workerRaster = null; pairedTransition.reset(); wormholeRaster.suspend();
+            syncEventIndex(0); // New job starts its existing host cursors/history at song zero.
+            return options.createExactWormholeSource();
+        }, () => State, () => p.redraw(), kind => {
+            const canvas = (p as unknown as { canvas?: HTMLCanvasElement }).canvas;
+            if (canvas?.dataset) canvas.dataset.exportRaster = kind;
+        }, () => { compositor?.releaseExportSurfaces(); postFxPipeline.dispose(); syncEventIndex(engine.getCurrentTime()); });
+        // Shared data-only port. Export owns its lifetime and awaits it outside p5.draw.
+        (p as p5 & { __plexusExportFramePort?: import('../types/HostExportFramePort').HostExportFramePort }).__plexusExportFramePort = exactExport;
+
+        const framePreparation = new HostVisualFramePreparation(ui, semanticBridge, setActiveVisualTransitionComponent);
 
         p.setup = () => {
             const initialSize = getCanvasSize();
@@ -227,8 +265,9 @@ export function startPlexusRenderer(
         };
 
         const syncEventIndex = (time: number) => {
+            lastEnvelopeTime = null;
             pausedPreview.invalidate();
-            workerRaster?.reset();
+            workerRaster?.reset(); pairedTransition.reset();
             currentEventIdx = State.events.findIndex(e => e.time >= time);
             if (currentEventIdx === -1) currentEventIdx = State.events.length;
             currentCueIdx = State.trackAnalysis.cues.findIndex(e => e.time >= time);
@@ -240,8 +279,9 @@ export function startPlexusRenderer(
         engine.addPositionChangedListener(syncEventIndex);
 
         engine.addPlaybackEndedListener(() => {
+            lastEnvelopeTime = null;
             pausedPreview.invalidate();
-            workerRaster?.reset();
+            workerRaster?.reset(); pairedTransition.reset();
             currentEventIdx = 0;
             currentCueIdx = 0;
             resetTransientVisualState();
@@ -250,6 +290,7 @@ export function startPlexusRenderer(
         });
 
         p.draw = () => {
+            if (!exactExport.allowDraw()) return;
             // Preferences are cheap host values. Only a real policy change needs a size read.
             const policy = getPreviewPolicy();
             if (lastRatioCap !== policy?.pixelRatioCap || lastLongEdgeCap !== policy?.maxBackingLongEdge) {
@@ -275,6 +316,8 @@ export function startPlexusRenderer(
             }
 
             const ct = State.isExporting ? State.exportTime : engine.getCurrentTime();
+            State.currentTime = ct;
+            ui.prepareAutomationFrame?.();
             const morphTarget = ui.getTuningForMorph ? ui.getTuningForMorph(State.targetTuning) : State.targetTuning;
             const idlePreview = !State.isPlaying && !State.isExporting && State.playbackFade <= 0;
             if (idlePreview) {
@@ -303,6 +346,7 @@ export function startPlexusRenderer(
                 pausedPreview.watch(State.videoDominantColor.b);
                 pausedPreview.watch(compactMaterialPreview());
                 pausedPreview.watch(options?.previewQuality?.wormholeRenderer);
+                pausedPreview.watch(options?.previewQuality?.musicDisplay);
                 pausedPreview.watch(semanticBridge.hasPlan());
                 for (const key of renderFeatureKeys) pausedPreview.watch(featureFlags[key]);
                 for (const key of visualTuningKeys) {
@@ -319,13 +363,15 @@ export function startPlexusRenderer(
 
             shockwaveLifecycle.syncMode(State.visualMode);
 
-            const fadeStep = 1 / targetFrameRate;
-            if (State.isPlaying || State.isExporting) {
-                State.playbackFade = Math.min(1.0, State.playbackFade + fadeStep);
-            } else {
-                State.playbackFade = Math.max(0.0, State.playbackFade - fadeStep);
-            }
-            State.rotationPhase += State.playbackFade;
+            const active = State.isPlaying || State.isExporting;
+            // Song time owns all musical envelopes. Only the host's cosmetic pause fade uses
+            // p5 elapsed time; it cannot advance events, automation, director or export time.
+            const envelopeDelta = lastEnvelopeTime === null || lastEnvelopeExport !== State.isExporting
+                ? 0 : active ? Math.max(0, ct - lastEnvelopeTime)
+                    : Math.min(0.25, Math.max(0, Number.isFinite(p.deltaTime) ? p.deltaTime / 1000 : 0));
+            lastEnvelopeTime = ct; lastEnvelopeExport = State.isExporting;
+            State.rotationPhase += integratedFadeFrames(State.playbackFade, active, envelopeDelta);
+            State.playbackFade = advancePlaybackFade(State.playbackFade, active, envelopeDelta, true);
 
             State.currentTime = ct;
             const tuningClockChanged = lastTuningClockWasExport !== State.isExporting;
@@ -337,82 +383,25 @@ export function startPlexusRenderer(
             // host that boosts/cuts specific keys (the MVP surface) never has to write into
             // targetTuning itself to make that stick. A host without the hook (the advanced
             // dashboard) morphs toward targetTuning directly, exactly as before.
-            applyTuningMorph(
-                State.visualTuning,
-                morphTarget,
-                morphTarget.transitionSpeed,
-                tuningDeltaSec
-            );
-            State.spiralTransitionAnchor = ui.applyAutomatedSpiral?.(ct, State.visualTuning) ?? null;
 
-            const hasTimeBasedSemanticPlan = semanticBridge.hasPlan();
-            const isTimeBasedSemanticActive = featureFlags.semanticChoreography && hasTimeBasedSemanticPlan;
-            if (featureFlags.semanticChoreography) {
-                const semanticTransitionId = semanticBridge.updateSemantic(ct, State.targetTuning);
-                setActiveVisualTransitionComponent(
-                    'semantic-score',
-                    isTimeBasedSemanticActive ? semanticTransitionId : null
-                );
-            } else {
-                setActiveVisualTransitionComponent('semantic-score', null);
-            }
 
-            // Semantic dramaturgy layer (ADR-003): when enabled, the resolved choreography
-            // owns targetTuning (the slow param channel). The VisualDirectorFSM and the
-            // modulation bus below are untouched — they remain the fast audio-reactive channel.
-            if (!isTimeBasedSemanticActive && featureFlags.semanticResolver && State.visualChoreography) {
-                // A recompute / dramaturgy load swaps the plan object: the old cursor and memo now
-                // index a stale frames array (wrong slice, or out of bounds). Reset everything.
-                if (State.visualChoreography !== lastChoreoPlanRef) {
-                    lastChoreoPlanRef = State.visualChoreography;
-                    choreoCursor = 0;
-                    lastChoreoTime = -1;
-                    lastResolvedChoreography = null;
-                    lastResolvedStyle = null;
-                    lastResolvedBase = null;
-                }
+            framePreparation.prepareTuning(State, featureFlags, ct, tuningDeltaSec);
 
-                const frames = State.visualChoreography.frames;
-                if (ct < lastChoreoTime) choreoCursor = 0; // seek / loop rewind
-                lastChoreoTime = ct;
-                while (choreoCursor + 1 < frames.length && frames[choreoCursor + 1].time <= ct) choreoCursor++;
-                const activeFrame = frames.length > 0 && frames[choreoCursor].time <= ct ? frames[choreoCursor] : null;
-                State.currentChoreography = activeFrame;
-
-                const base = State.semanticBaseTuning;
-                // Only re-resolve (and re-allocate a tuning config) when something actually changed.
-                if (activeFrame !== lastResolvedChoreography || State.visualMode !== lastResolvedStyle || base !== lastResolvedBase) {
-                    if (activeFrame !== lastResolvedChoreography) {
-                        setActiveVisualTransitionComponent('motif', motifTransitionId(activeFrame));
-                    }
-                    lastResolvedChoreography = activeFrame;
-                    lastResolvedStyle = State.visualMode;
-                    lastResolvedBase = base;
-                    const presets = base ? { [State.visualMode]: base } : {};
-                    Object.assign(State.targetTuning, resolveSemanticState(activeFrame, State.visualMode, presets));
-                }
-            } else {
-                setActiveVisualTransitionComponent('motif', null);
-            }
-
-            if ((State.isPlaying || State.isExporting) && State.frames.length > 0) {
+            if (State.frames.length > 0) {
                 let frameIdx = Math.floor(ct * State.sampleRate / State.hopSize);
-                publishCurrentAnalysisFrame(frameIdx);
+                publishAnalysisFrame(State, frameIdx, 'host');
 
-                while (currentEventIdx < State.events.length && ct >= State.events[currentEventIdx].time) {
+                while (active && currentEventIdx < State.events.length && ct >= State.events[currentEventIdx].time) {
                     let ev = State.events[currentEventIdx];
-                    State.beatDecay = 1.0;
-                    if (ev.type === 2) State.denseImpactFlash = 1.0;
                     shockwaveLifecycle.emit(State.visualMode, () =>
                         new Shockwave(p, tuneAudioValue(ev.intensity, State.visualTuning), State.currentFrame.state, ev.type)
                     );
                     currentEventIdx++;
                 }
 
-                while (currentCueIdx < State.trackAnalysis.cues.length && ct >= State.trackAnalysis.cues[currentCueIdx].time) {
+                while (active && currentCueIdx < State.trackAnalysis.cues.length && ct >= State.trackAnalysis.cues[currentCueIdx].time) {
                     let cue = State.trackAnalysis.cues[currentCueIdx];
                     let cueIntensity = tuneAudioValue(cue.intensity, State.visualTuning);
-                    State.cueDecay = Math.max(State.cueDecay, cueIntensity);
                     State.activeCueKind = cue.kind;
                     State.activePatternId = cue.kind === 'pattern' ? cue.patternId || null : State.activePatternId;
                     shockwaveLifecycle.emit(State.visualMode, () =>
@@ -421,35 +410,19 @@ export function startPlexusRenderer(
                     currentCueIdx++;
                 }
             } else {
-                decayCurrentAnalysisFrame();
+                decayHostAnalysisFrame(State, envelopeDelta);
             }
 
-            State.beatDecay *= BEAT_DECAY_PER_FRAME;
-            State.denseImpactFlash *= DENSE_IMPACT_DECAY_PER_FRAME;
-            State.cueDecay *= CUE_DECAY_PER_FRAME;
+            const transients = transientSampler.sample(State.events, State.trackAnalysis.cues, ct);
+            State.beatDecay = transients.beat;
+            State.denseImpactFlash = transients.dense;
+            State.cueDecay = tuneAudioValue(transients.cue, State.visualTuning);
             if (State.cueDecay < 0.02) {
                 State.activeCueKind = null;
                 State.activePatternId = null;
             }
 
-            writeModulationBus(
-                State.modulation,
-                State.currentFrame,
-                State.currentFeatures,
-                State.beatDecay,
-                State.cueDecay,
-                State.visualTuning
-            );
-            const directorOutput = visualDirector.update(
-                ct,
-                State.currentFrame,
-                State.currentFeatures,
-                getBuildupValueAtCurrentFrame(),
-                getPivotValueAtCurrentFrame(),
-                State.visualTuning,
-                State.modulation,
-                getDropAnticipationFrame(ct)
-            );
+            const directorOutput = prepareFrameSignals(State, visualDirector, ct, State.cueDecay, 'host', State.isPlaying || State.isExporting);
             State.directorOutput.state = directorOutput.state;
             State.directorOutput.centripetalOrbit = directorOutput.centripetalOrbit;
             State.directorOutput.glitchIntensity = directorOutput.glitchIntensity;
@@ -457,19 +430,98 @@ export function startPlexusRenderer(
 
             if (idlePreview || p.frameCount % 4 === 0) ui.updateDashboard();
 
-            workerUsed = false;
-            if (compositor) {
-                identityTransitionController.draw(ct, backend, compositor, styleRegistry, particles, shockwaves, drawIdentity);
+            workerUsed = false; renderPostFrame = null;
+            let completedFrame = true;
+            const transition = State.visualModeTransition;
+            const paired = compositor && transition && transition.to === State.visualMode && ct >= transition.startTimeSec
+                && (transition.from === 'cosmic-wormhole' || transition.to === 'cosmic-wormhole')
+                && options?.previewQuality?.wormholeRenderer === 'offscreen' && options.createWormholeWorker && !State.isExporting;
+            let exactQueued = false;
+            // Exact export has a separate source and no preview pacing or dropped frames.
+            const exactIndex = exactExport.frameIndex;
+            const exactPair = transition && transition.to === State.visualMode && ct >= transition.startTimeSec
+                && computeCrossfadeAlpha(ct, transition.startTimeSec, transition.durationSec) < 1
+                && (transition.from === 'cosmic-wormhole' || transition.to === 'cosmic-wormhole');
+            const exactWormhole = State.visualMode === 'cosmic-wormhole' || exactPair;
+            if (exactIndex !== null && exactWormhole && compositor) {
+                const incomingWormhole = State.visualMode === 'cosmic-wormhole';
+                const wormhole = styleRegistry.get('cosmic-wormhole');
+                const capturedTransition = exactPair ? { ...transition! } : null;
+                const frame: WormholeHostFrame = {
+                    ...borrowResolvedWormholeFrame(State).values,
+                    width: backend.width, height: backend.height, density: 1, compact: false,
+                    frameCount: exactIndex + 1, reset: false,
+                    depthCue: (wormhole as { depthCueStrength?: number }).depthCueStrength ?? 0,
+                    transparent: State.videoBackplateActive, skybox: featureFlags.wormholeSkybox,
+                    musicDisplay: options?.previewQuality?.musicDisplay
+                };
+                if (capturedTransition) {
+                    compositor.beginPairedFrame(backend.width, backend.height);
+                    const other = styleRegistry.get(incomingWormhole ? capturedTransition.from : capturedTransition.to);
+                    drawIdentity(other, compositor.incomingBackend, particles, shockwaves,
+                        { timeSec: ct, advanceSharedSimulation: true });
+                    compositor.freezePairedCounterpart();
+                }
+                exactExport.submit(frame, lease => {
+                    if (capturedTransition) compositor!.compositePaired(
+                        computeCrossfadeAlpha(lease.frame.currentTime, capturedTransition.startTimeSec, capturedTransition.durationSec),
+                        lease.bitmap, incomingWormhole);
+                    else backend.presentRaster(lease.bitmap);
+                    renderPostFrame = lease.frame; completedFrame = true;
+                    activeRaster = 'exact-' + lease.raster; workerNeedsMainSync = true;
+                    finishFrame();
+                });
+                if (transition && !capturedTransition) identityTransitionController.finishPairedFrame(transition.generation, ct);
+                exactQueued = true; completedFrame = false;
+            } else if (paired && compositor) {
+                wormholeRaster.suspend();
+                workerRaster ??= options!.createWormholeWorker!(() => { canvasRevision++; pausedPreview.invalidate(); });
+                const incoming = styleRegistry.get(transition.to), outgoing = styleRegistry.get(transition.from);
+                const wormhole = transition.to === 'cosmic-wormhole' ? incoming : outgoing;
+                const result = pairedTransition.draw({
+                    time: ct, transition, state: State, incoming, outgoing, compositor,
+                    source: workerRaster,
+                    target: { width: backend.width, height: backend.height, frameCount: backend.frameCount,
+                        rasterPixelRatio: backend.rasterPixelRatio, compactMaterialPreview: backend.compactMaterialPreview },
+                    depthCue: (wormhole as { depthCueStrength?: number }).depthCueStrength ?? 0,
+                    transparent: State.videoBackplateActive, playing: State.isPlaying, musicDisplay: options?.previewQuality?.musicDisplay,
+                    revision: renderFeatureKeys.map(key => featureFlags[key]).join('/') + '/' +
+                        State.videoDominantColor.r + '/' + State.videoDominantColor.g + '/' + State.videoDominantColor.b,
+                    particles, shockwaves, drawIdentity
+                });
+                workerUsed = true; // Keep a failed worker latched; never retry its startup every draw.
+                if (result.handled) {
+                    workerNeedsMainSync = true; activeRaster = workerRaster.rasterKind;
+                    renderPostFrame = result.frame; completedFrame = result.frame !== null;
+                    if (result.frame) identityTransitionController.finishPairedFrame(transition.generation, result.frame.currentTime);
+                } else {
+                    forceSynchronousWormhole = true;
+                    const fallbackDraw: IdentityDraw = (identity, target, pool, waves, context) =>
+                        drawIdentity(identity, target, pool, waves, result.advanced ? { ...context, advanceSharedSimulation: false } : context);
+                    try { identityTransitionController.draw(ct, backend, compositor, styleRegistry, particles, shockwaves, fallbackDraw); }
+                    finally { forceSynchronousWormhole = false; }
+                    activeRaster = workerRaster.rasterKind === 'fallback' ? 'fallback' : 'compatible-transition';
+                }
             } else {
-                drawIdentity(styleRegistry.get(State.visualMode), backend, particles, shockwaves, { timeSec: ct, advanceSharedSimulation: true });
+                pairedTransition.reset();
+                if (compositor) {
+                    identityTransitionController.draw(ct, backend, compositor, styleRegistry, particles, shockwaves, drawIdentity);
+                } else {
+                    drawIdentity(styleRegistry.get(State.visualMode), backend, particles, shockwaves, { timeSec: ct, advanceSharedSimulation: true });
+                }
+                renderPostFrame = workerUsed ? workerRaster?.presentedFrame ?? null : null;
             }
             // Single Post FX seam (ADR-007): the identity frame is finished here in both the
             // steady-state and the crossfade path, so the chain runs exactly once per frame on the
             // final composite, for the live canvas and the offscreen export target alike.
-            postFxPipeline.render(p as unknown as PostFxSurfaceHost, ct);
+            const finishFrame = () => {
+                if (completedFrame) postFxPipeline.render(p as unknown as PostFxSurfaceHost, renderPostFrame?.currentTime ?? ct);
+            };
+            if (!exactQueued) finishFrame();
             if (!workerUsed && workerRaster) { workerRaster.dispose(); workerRaster = null; }
             const canvas = (p as unknown as { canvas?: HTMLCanvasElement }).canvas;
             if (canvas?.dataset) canvas.dataset.wormholeRaster = activeRaster;
+            if (reportedRaster !== activeRaster) { reportedRaster = activeRaster; options?.onWormholeRasterChange?.(activeRaster); }
             engine.syncMetronomeState(featureFlags.heroEffect && State.visualMode === 'hero', State.visualTuning.heroBeepMode, State.visualTuning.heroBeepVolume);
 
         };
@@ -483,67 +535,6 @@ export function startPlexusRenderer(
             applyCanvasSize(p.windowWidth, p.windowHeight);
         };
     });
-}
-
-function publishCurrentAnalysisFrame(frameIdx: number) {
-    if (frameIdx >= 0 && frameIdx < State.frames.length) {
-        copyAudioFrame(State.frames[frameIdx], State.currentFrame);
-    }
-    if (frameIdx >= 0 && frameIdx < State.trackAnalysis.features.length) {
-        copyVisualFeatures(State.trackAnalysis.features[frameIdx], State.currentFeatures);
-    }
-}
-
-function copyAudioFrame(source: AudioFrame, target: AudioFrame) {
-    target.e = source.e;
-    target.densityProj = source.densityProj;
-    target.melodyProj = source.melodyProj;
-    target.fxProj = source.fxProj;
-    target.perceptualSpectrum = source.perceptualSpectrum;
-    target.subEnergy = source.subEnergy ?? 0;
-    target.bassEnergy = source.bassEnergy ?? 0;
-    target.subFlux = source.subFlux ?? 0;
-    target.bassFlux = source.bassFlux ?? 0;
-    target.state = source.state;
-    target.eRatio = source.eRatio;
-}
-
-function copyVisualFeatures(source: VisualFeatureFrame, target: VisualFeatureFrame) {
-    target.melody = source.melody;
-    target.vocal = source.vocal;
-    target.fx = source.fx;
-    target.density = source.density;
-    target.brightness = source.brightness;
-    target.tension = source.tension;
-}
-
-function getDropAnticipationFrame(currentTime: number): AudioFrame | undefined {
-    const anticipation = State.visualTuning.dropAnticipation;
-    if (anticipation <= 0 || (!State.isPlaying && !State.isExporting) || State.frames.length === 0) return undefined;
-
-    const futureTime = currentTime + anticipation;
-    const futureIdx = Math.floor(futureTime * State.sampleRate / State.hopSize);
-    if (futureIdx < 0 || futureIdx >= State.frames.length) return undefined;
-    return State.frames[futureIdx];
-}
-
-function decayCurrentAnalysisFrame() {
-    State.currentFrame.subEnergy = (State.currentFrame.subEnergy ?? 0) * 0.9;
-    State.currentFrame.bassEnergy = (State.currentFrame.bassEnergy ?? 0) * 0.9;
-    State.currentFrame.subFlux = (State.currentFrame.subFlux ?? 0) * 0.9;
-    State.currentFrame.bassFlux = (State.currentFrame.bassFlux ?? 0) * 0.9;
-    State.currentFrame.e *= 0.9;
-    State.currentFrame.densityProj *= 0.9;
-    State.currentFrame.melodyProj *= 0.9;
-    State.currentFrame.fxProj *= 0.9;
-    State.currentFrame.perceptualSpectrum = State.currentFrame.perceptualSpectrum.map(value => value * 0.9);
-    State.currentFrame.eRatio *= 0.9;
-    State.currentFeatures.melody *= 0.9;
-    State.currentFeatures.vocal *= 0.9;
-    State.currentFeatures.fx *= 0.9;
-    State.currentFeatures.density *= 0.9;
-    State.currentFeatures.brightness *= 0.9;
-    State.currentFeatures.tension *= 0.9;
 }
 
 function resetTransientVisualState() {
@@ -563,16 +554,6 @@ function resetTransientVisualState() {
     State.currentChoreography = null;
     State.activeCueKind = null;
     State.activePatternId = null;
-}
-
-function getBuildupValueAtCurrentFrame() {
-    const frameIdx = Math.floor(State.currentTime * State.sampleRate / State.hopSize);
-    return State.trackAnalysis.buildupConfidence[frameIdx] || 0;
-}
-
-function getPivotValueAtCurrentFrame() {
-    const frameIdx = Math.floor(State.currentTime * State.sampleRate / State.hopSize);
-    return State.trackAnalysis.spectralPivot[frameIdx] || 0;
 }
 
 function cueTypeToShockwave(kind: VisualCueKind): number {

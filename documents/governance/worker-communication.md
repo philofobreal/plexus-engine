@@ -1,10 +1,190 @@
 ﻿# Worker Communication
 
+WH-07a export throughput: `StartExportRequest.queueEvents?: true` enables
+additional prompt WebM capacity observations (native dequeue, submission and
+output) while retaining the periodic backstop. It does not change packet/PCM
+ownership or increase the two-frame bound. The performance report is an optional
+host-owned terminal callback, not an analyzer/render wire or hardware-usage claim.
+Current-worker and current-job guards still apply; see
+[WH-07a](../audits/wormhole-wh07-turbo.md).
+
+
+## WH-06c1 export diagnostic observation (2026-11-08)
+
+Export workers may emit `{ type: 'export_diagnostic', report }`, where report
+uses `ExportDiagnostics.ts` version 1: codec/configuration, support enums, probe
+stage/counts and bounded error/emitted-codec strings. No binary/PCM/analysis
+payload, hardware-backend claim or persisted history belongs on this message.
+The backend validates and copies an explicit flat allowlist before publication.
+The current worker identity/cancel guard applies; facade and view also match the
+current job. Observation exceptions cannot fail or unblock an export. No new
+request fields, transfer lists, acknowledgements or renderer work are introduced.
+The UI journal retains at most twelve reports for one attempt. Exact source,
+encoder/decode gates, cancellation, output acceptance and resource ownership are
+unchanged; see [WH-06c1](../audits/wormhole-wh06c1-export-diagnostics.md).
+
+
 This document extends `../../AGENTS.md`. If there is a conflict, `AGENTS.md` is authoritative.
+
+WH-01 common identity (2026-11-07): `WormholeRenderFrameStamp` version 1 is a
+nested identity contract for the future common session, not a replacement for
+preview v1 or exact-worker v2. Existing packets are unchanged. Context,
+generation, request serial and presentation revision bind images/companions.
+Exact stamps add job, frame index, 30/60 fps and integer microseconds; preview
+stamps carry host song time without export fields. Validate before accepting a
+lease, then match every identity field. Load/reset/presentation revisions invalidate
+pending work; stale bitmaps close and carrier leases return once. Capability
+negotiation, deadlines and bounded queues remain mandatory at wire integration.
+The [WH-01 contract](../audits/wormhole-wh01-contract-baseline.md) specifies ownership,
+budgets and frozen capture gates. This foundation adds no active worker runtime.
+
+WH-03a adds an internal `ResolvedWormholeFrameView` version 1, tagged resolved
+and borrowed-until-clone. It is a synchronous view, not the preview-v1 or exact-v2
+wire version and not an immutable lease. The host producer unwraps values into
+the existing packet and postMessage clones them synchronously before state can
+advance. Do not retain that view across awaits. `visualTuning` has already
+received gains; `targetTuning` remains the authored raw target/provenance.
+Workers do not resolve macros, presets or directors again. Ownership transfer
+and new asynchronous sessions remain WH-04/06, with the original stale-result,
+bitmap cleanup and generation rules in force.
+
+WH-03b routes the existing exact-v2/local 30/60 fps requests to incremental
+canonical simulation. Identity validation, capability, deadlines, one-lease bounds
+and returned companion ownership remain unchanged. Repeat requests must reconstruct
+a fresh surface after bitmap consumption. Other fps retain the rewind oracle; a
+preview rate cap cannot govern exact requests. This adds no wire schema.
+
+WH-04 activates the common preview stamp in negotiated MVP host-worker requests.
+Prepare/ready bind a contextId; render/image echo protocol-1 stamp, generation,
+serial, presentation revision and song time. The receiver validates all identities,
+image dimensions, raster label and finite duration before ownership acceptance.
+Unknown/mismatched frames close; stale scoped failures do not poison a new load.
+Optional fields retain the unnegotiated v1 CPU research reference, but the MVP
+producer requires the negotiated ready and stamped images. The adapter projects
+analysis once per publication/generation outside draw. It must copy borrowed live
+values before deferred submission; never queue a ResolvedWormholeFrameView itself.
+One active request, one latest desired snapshot and one retained bitmap are bounded;
+all dispose/failure/resize/seek paths clear or invalidate their owned resources.
+The [WH-04 session](../audits/wormhole-wh04-mvp-gpu-session.md) adds no analysis
+schema or audio lifecycle change.
+
+T16 informational spectrum: the resolved MVP host-frame request may carry optional normalized
+`musicDisplay` preferences (mode/size/opacity). Default Off omits the field and preserves the old
+packet shape; omission resets a previously enabled worker display. Analysis/spectrum frames still
+cross only in the existing generation-checked prepare publication. The worker merely forwards
+preferences; the identity owns the bounded display pass. Embedded v1 preview/v2 exact requests
+reuse the existing presentation message. No new transfer buffers, analysis result fields or second
+clock are added. Display-only changes redraw while paused without snapping tuning or replaying cues.
+
+WH-05 reuses that producer in dashboard and MVP. Its optional internal
+WormholeHostPairing capture callback runs synchronously after the immutable input
+copy and before microtask submission. Paired mode admits only when ready, with no
+flight/pending/unpresented image; a matching frame is explicitly acknowledged after
+composition. The compositor freezes exactly that input's native counterpart.
+Changes observed while blocked retain a revision until admission, including paused
+controls. Replacement, rewind, analysis and presentation invalidation discard stale
+pairs using the existing generation/stamp checks. Pair-to-pure-Wormhole exit keeps
+its valid last image to avoid a black flash. No extra worker packet/schema, analysis
+copy per draw, unbounded image queue, second resolver or clock is introduced.
+See [WH-05](../audits/wormhole-wh05-dashboard-composition.md).
+
+WH-06b connects this exact wire to product export without extending worker messages.
+HostExportFramePort is an in-process typed barrier, not another worker schema.
+A source/image belongs to one export job; begin/Stop/Cancel/cleanup remain
+export-owned and no target can be removed while redraw/deferred writes are live.
+Renderer completion consumes the owned values and releases its lease even when
+composition/PostFX fails. See [WH-06b](../audits/wormhole-wh06b-export-integration.md).
+
+WH-06a adds optional prepare.exact and its ready echo to this host worker only.
+The descriptor binds jobId, 30/60 fps and fixed even full-size dimensions. Exact
+frames require density=1, compact=false, isExporting=true, frameCount=index+1,
+and currentTime/exportTime=index/fps. Validate protocol-1 exact stamps, job/fps,
+context/generation/serial/revision and output dimensions before accepting ownership.
+A preview-only ready cannot satisfy exact negotiation, and negotiated preview
+cannot consume exact requests. Legacy unnegotiated research and preview remain.
+
+The exact broker owns one job/source and one request OR one image lease, with no
+coalescing, rate cap or display waits. Prepare/frame deadlines are 15/30 seconds.
+Inputs are copied before scheduled posting; analysis is projected only at prepare.
+Explicit forward segments are allowed; the export coordinator must prove complete
+encoded order. Backward requests fail. Same-index replay requires unchanged bounded
+scalar companions and copies the completed image. It never redraws the identity.
+Source release/dispose/abort/failure close owned images and clear deadlines once;
+stale images close without resolving another request. Retry creates a new source.
+
+Exact uses Float32 accumulation with a real blend/FBO probe, native Canvas layer
+composition and full Canvas startup fallback. After a completed exact frame, a
+new GPU failure is terminal rather than re-anchoring the animation. Cached repeat
+can still succeed from completed pixels after GPU loss. The preview fallback is
+unchanged. The [WH-06a source gate](../audits/wormhole-wh06a-exact-source.md) is not
+an encoder protocol change or an end-to-end export acceptance claim.
 
 ## Boundary Contract
 
+T19c3 generates `plexus_export_job_v1_*.webm` outside the old worker sweep prefix;
+validation still accepts legacy `temp_plexus_export_*.webm` typed requests. The
+document-local finished-file registry and explicit confirmed cleanup are host-owned.
+No worker enumeration, durable cross-tab registry or new packet is introduced.
+
+T19c2 export start may include host-owned storageFile. It is one validated plain
+filename, not a path or the proposed versioned job protocol. Worker startup never
+sweeps other export files. Host owns that cleanup key through worker termination
+and removes only unpublished failed/cancelled output with a bounded cleanup wait;
+successful File-backed output stays retained until its consumer can release it.
+Missing legacy keys use a unique worker name. Worker errors close held codecs and
+sync file handles. Existing returned frame_encoded.audioBuffer chunks may be
+recycled by the host only after the worker closes AudioData, with a two-buffer
+size bound; neither borrowed playback PCM nor the immutable snapshot is transferred.
+Resource diagnostics distinguish retained/removed/cleanup-pending/unmanaged status.
+
+T19c1 export adds optional start_export.preflight and export_prepared(report).
+Only requesting hosts wait for that acknowledgement before rendering/admitting
+real frames. The dedicated worker checks the exact output configuration and
+finishes its private three-frame/sound/mux trial before output-file creation;
+the normal encoder uses that verified configuration. Probe samples/frames never
+reach real output counters or timestamps. Report fields identify codec, dimensions,
+fps, probe count and bytes, not free memory or a hardware-acceleration guarantee.
+Omission preserves the legacy path and packet shape. Existing worker-identity,
+Stop/Cancel, timeout and teardown rules also cover preparation. See the
+[delivery and remaining resource gates](../features/export-lifecycle.md).
+
+T18: hosts explicitly send optional `analysisBackend` (`auto`, `typescript`, `wasm`)
+captured before decoding. Omission keeps the legacy synchronous TS path and exact
+packet shape. Success may add `backend` diagnostics outside the musical result:
+requested/used backend, scalar kernel identity and a bounded fallback reason.
+No functions or WASM memory cross the message boundary. A pure request-local FFT
+factory is injected by the audio-owned adapter. Asynchronous initialization checks
+worker generation before DSP/publication; parent request-ID filtering/termination
+remain authoritative. Failed kernel execution discards partial analysis and retries
+the untouched input once in TS; invalid PCM remains an error. See the
+[technical contract](../features/analyzer-wasm.md). Backend preferences apply on the
+next load, are saved/copied device settings and never regenerate the current chart.
+
 Worker input and output are public contracts. Keep them typed and versionable.
+
+T19b Opus output forwards the first optional encoder decoderConfig.description
+to the muxer before its first audio packet. The validated OpusHead determines
+CodecDelay; SeekPreRoll is independent. Submitted sample count sets the final
+audio boundary/DiscardPadding. Isolated export treats audio encoder failure as
+job failure. Pending streaming clusters before audio configuration are bounded.
+
+T19b optional export profiling: start_export may set profile:true and export_done
+may add timings. Compatible requests omit the flag and retain the old done shape.
+Intervals use only the worker's own monotonic clock: preparation, first-input to
+flush window (includes host gaps), video/audio flush and mux/file finalization.
+Host render/bitmap/queue/finalize waits overlap worker work and must not be summed
+into a fictional total or called codec CPU time. Legacy avgEncodeTimeMs and
+peakEncodeTimeMs remain compatible names for synchronous submission overhead.
+Snapshot/private PCM remain host-owned; each outgoing audio slice/bitmap is still
+a dedicated transfer. No new shared-memory requirement or job protocol is claimed.
+
+T19a export transport remains the existing dedicated-worker packet shape. The
+worker serializes asynchronous start/frame/finalize commands so OPFS preparation
+cannot be overtaken. The backend limits unacknowledged frame admission to two;
+`frame_encoded` acknowledges input admission, while finalize drains encoders.
+Coordinator object identity and dedicated worker identity suppress old progress/
+results until teardown settles. This is not the proposed versioned T19 job protocol
+or isolated snapshot/runtime. See [export lifecycle](../features/export-lifecycle.md).
 
 Current analysis request fields:
 
@@ -14,6 +194,8 @@ Current analysis request fields:
 - `sampleRate`.
 - Optional `eventTiming`: `local-band-v1` or `local-band-v2`. Absence preserves default event timing.
   The current v2 publishes `accepted-frame-band-timing-v2-dc1`; historical v2 reports remain readable.
+- Optional boolean `rhythmOnsets`: XR requests an additional percussive chart pool. Absence/false
+  preserves default analysis; explicit experimental event retiming retains its legacy source.
 
 Current analysis success message fields:
 
@@ -32,6 +214,12 @@ Current analysis success message fields:
 - `barStarts` — authoritative downbeat (bar start) times (seconds).
 - `timingConfidence` — unified `{ tempo, beat, grid, overall }` confidence model, each in `[0, 1]`.
 - `trackAnalysis`.
+- Optional nested `trackAnalysis.rhythmOnsets`: percussive-pool-v1, exact feature clock and ordered
+  frame-peak events, retaining every legacy hit. It adds chart choices before visual proximity
+  suppression, without changing the legacy event/cue/grid arrays or promoting raw research
+  candidates. Runtime normalization checks clock, frames, types/intensities and legacy inclusion.
+  The JSON schema is additive; renderer-worker preparation omits this unused chart-only field.
+  [Consumer ownership and limits](../adr/ADR-009-xr-rhythm-game-host.md#addendum-bg---t12d-percussive-chart-source-and-independent-density-budget-2026-10-28).
 - Optional nested `trackAnalysis.eventTiming`: algorithm/policy identity, original PCM clock and
   per-accepted-event status/time/sample-support provenance. It localizes existing events only;
   beats, bars and the playback clock retain their original ownership. The strict result schema
@@ -43,6 +231,41 @@ Current analyzer output includes it; legacy payloads may omit it. Confidence is 
 tonal/vocal recognition is unsupported and dominance unknown. Normalization checks the actual
 clock and accepted-event association; it never invents acoustic note onsets or an independent grid.
 See [T11a scope](../features/music-events.md) and the strict result schema.
+
+Optional nested `trackAnalysis.musicActivity` is the independent `acoustic-activity-v1`
+signal-evidence layer. It carries AC activity spans/censored boundaries, energy-rise candidates
+and aggregated spectral-texture intervals on the original PCM clock. It has null confidence,
+unsupported note/vocal identity and explicit chart-scoring ineligibility. Normalization binds
+support, frame resolution, intervals and capability identity; legacy omission remains valid.
+This once-per-load result does not add per-frame render packets or alter accepted hits/grid.
+See [T11b scope and limits](../features/music-events.md#t11b--acoustic-activity-evidence-2026-10-25).
+
+T11c optionally extends that layer with `spectralEntries` (`tonal-carrier-entry-v1`): quiet
+spectral additions over a stable retained carrier, explicit pre-fit/body/full sample support and
+local body-gate time. Final dedup/publication remains retrospective; that gate is not an online
+availability promise. It remains raw, scoring-ineligible evidence. Legacy omission is valid; the
+normalizer rejects incomplete support, forged scope/ratios, invalid association and duplicates.
+No top-level request/result fields, accepted hits, playback clock or render packets change.
+
+T11d optionally adds `musicActivity.bandActivity` (`entry-fixed-band-activity-v1`), associated
+one-to-one with accepted spectral-entry IDs. It measures frozen frequency-mask activity, with
+unresolved source ownership, null confidence and scoring ineligibility. Closed records include
+two full quiet-window observations and their local confirmation-gate time; final entry association
+remains retrospective. File tails are right-censored,
+and bounded-monitor saturation explicitly returns an unavailable end. The normalizer validates
+association, bins, support and censoring and clones publication. Old payloads may omit it.
+It adds no render-time packets, playback DSP, chart consumer or player control. See
+[T11d scope and limits](../features/music-events.md#t11d---entry-frozen-band-activity-2026-10-25).
+
+T11e optionally adds `musicActivity.entryContexts` (`entry-prefix-neighborhood-v1`), one record
+per final spectral-entry ID. Its dominant-excess neighborhood scope, unresolved ownership, null
+confidence and scoring ineligibility are explicit. Only the two clean pre-search windows inform
+prefix power; separate seed support and bin identify the actual measurement. Publication is
+`full-track-analysis`, with decision time at real PCM length: inherited T11c/d local body/quiet
+gates do not imply irrevocable online availability of an associated entry. Strict normalization
+binds classification, clocks and optional band-bin cross-association. Legacy omission stays valid.
+This offline signal evidence neither removes raw candidates nor changes playback/render packets.
+[T11e scope and publication limit](../features/music-events.md#t11e---dominant-excess-neighborhood-context-2026-10-25).
 
 The authoritative musical timing model (`tempo`, `tempoConfidence`, `beats`, `beatConfidence`,
 `barStarts`, `alternativeTempos`, `timingConfidence`) is carried on the nested `TrackAnalysis`
@@ -290,3 +513,54 @@ The p5 host composites one bitmap and runs the existing PostFX seam once. Export
 asynchronous preview entirely, uses the full-resolution synchronous Compatible renderer and
 releases the preview worker. Switching away/removing the renderer also terminates it. This is
 live-preview infrastructure, not T19 isolated export or a guarantee of headset frame rate.
+
+
+## T11f additive attack-local change evidence
+
+`trackAnalysis.musicActivity.attackChanges` is optional and does not change the worker request
+or root event/chart contract. Algorithm `attack-local-excess-v1` measures two real PCM windows
+per accepted legacy energy attack with one reusable <=512 FFT. Full-track publication, exact
+attack-ID/order/count binding, deterministic clock-derived supports and explicit boundary/
+resolution/below-floor statuses are validated by `normalizeAcousticActivity` before adoption.
+
+Continuous positive spectral power, fraction and strongest-bin neighborhood share are engineering
+measurements, never source ownership, percussive/tonal recognition, confidence or scoring input.
+The inherited `attack.family` remains a longer context texture. No quiet-entry coverage or onset
+localization correction is implied. No renderer consumes or recomputes these transforms; the
+payload is cloned once with the analyzer result to the main host. The four MVP/XR render-worker
+proxies omit the unused `musicActivity` tree only in prepare messages through
+`projectRenderWorkerAnalysis`; authoritative host analysis, cache keys, plan-only updates and
+main fallback input stay intact. Render-frame messages do not carry this evidence.
+See the [T11f contract](../features/music-events.md#t11f---attack-local-positive-spectral-change-2026-10-25).
+
+
+## T11g optional quiet-prefix crossing
+
+`musicActivity.attacks[].quietOnset` is an optional, attack-associated engineering measurement,
+algorithm `quiet-prefix-energy-v1`. Complete quiet prefix and full triggering frame are required;
+the initial short prefix window must also be below threshold. Prefix-mean trailing energy yields
+the first above-threshold sample and its exact observed support. Publication remains full-track.
+The normalizer validates clock/support/threshold/ranges and rejects unknown keys, then explicitly
+clones permitted fields. Parent null confidence/signal-only/scoring-ineligible policy applies.
+No legacy time/chart change, new sound-family claim, FFT or render message is introduced. Missing
+measurement is unavailable evidence; support is not a physical-onset confidence interval.
+See the [T11g contract](../features/music-events.md#t11g---quiet-prefix-energy-crossing-2026-10-25).
+
+
+## T11h short-spectrum versioned anchoring
+
+The producer emits `musicActivity.attackChanges.algorithm = attack-local-excess-v2`, preferring
+the existing qualified `quietOnset.sampleIndex` for short-spectrum support, otherwise using the
+legacy attack sample. IDs still associate to historical attacks. Unavailable support at the
+selected anchor abstains; it never silently reanchors. Normalization first validates the quiet
+measurement, then binds v2 support to that selected sample. Legacy `attack-local-excess-v1`
+always uses the legacy sample and remains accepted by normalization and the strict result schema.
+No new field, message, chart eligibility, player switch or render-time processing is added.
+See [T11h contract](../features/music-events.md#t11h---crossing-anchored-short-spectral-change-2026-10-25).
+
+
+T11i quiet-carrier qualification lives only in the analyzer-lab diagnostic runner. Its research
+records are not part of TrackAnalysis, requests, responses or render prepare messages. A
+synthetic qualification gate does not authorize chart promotion or transport-schema expansion.
+Current browser publication and render projection remain T11h unchanged; see the
+[T11i research scope](../features/music-events.md#t11i---frozen-quiet-carrier-qualification-study-2026-10-25).

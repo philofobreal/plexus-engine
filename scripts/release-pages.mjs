@@ -12,7 +12,12 @@ const api=p=>JSON.parse(execFileSync('gh',['api',repo+p],{windowsHide:true}));
 const write=(p,x)=>fs.writeFileSync(p,JSON.stringify(x,null,2)+'\n');
 function files(root,prefix=''){return fs.readdirSync(root,{withFileTypes:true}).flatMap(e=>e.isDirectory()?files(path.join(root,e.name),prefix+e.name+'/'):[prefix+e.name]);}
 export function collectBuildInputs(cwd=process.cwd()){
- const paths=git(cwd,'ls-files','--cached','--others','--exclude-standard','--','src','public','scripts','index.html','mvp/index.html','xr/index.html','package.json','package-lock.json','bun.lock','tsconfig*.json','vite.config.*').split(/\r?\n/).filter(Boolean);
+ const paths=git(cwd,'ls-files','--cached','--others','--exclude-standard','--','src','public','scripts','index.html','mvp/index.html','xr/index.html','package.json','package-lock.json','bun.lock','tsconfig*.json','vite.config.*',
+  'research/export/wormhole-gpu.html','research/export/wormhole-gpu-lab.mjs','research/export/wormhole-gpu.worker.ts',
+  'research/export/wormhole-baseline-capture.mjs','research/export/wormhole-quality.mjs','research/export/parallel-material-data.mjs',
+  'research/export/stable-material.worker.ts','research/export/paired-encoder.worker.ts','research/export/native-packet.worker.ts','research/export/codec-isolation.mjs',
+  'research/export/vp9-10bit-probe.worker.mjs','research/export/vp9-10bit-probe.Dockerfile','research/export/vp9-10bit-probe.c',
+  'tests/browser/wormhole-host-backend-smoke.html','tests/browser/mobile-codec-probe.html').split(/\r?\n/).filter(Boolean);
  return [...new Set(paths)].filter(p=>fs.existsSync(path.join(cwd,p))&&fs.statSync(path.join(cwd,p)).isFile()).sort().map(p=>({path:p,sha256:hash(fs.readFileSync(path.join(cwd,p)))}));
 }
 export function checkReleaseSource(release,cwd=process.cwd()){
@@ -40,7 +45,7 @@ async function main(){
   const task=process.argv[3];if(!task||!/^[a-z0-9-]+$/.test(task))throw Error('Supply a short task identifier');
   if(git(cwd,'status','--porcelain','--untracked-files=all'))throw Error('Commit the reviewed work before preparing a release');
   const previousCommit=api('git/ref/heads/gh-pages').object.sha,source=buildReleaseInputs(cwd);
-  for(const entry of ['index.html','mvp/index.html','xr/index.html'])if(!fs.existsSync('dist/'+entry))throw Error('Build entry missing: '+entry);
+  for(const entry of ['index.html','mvp/index.html','xr/index.html','tests/browser/wormhole-host-backend-smoke.html','tests/browser/mobile-codec-probe.html'])if(!fs.existsSync('dist/'+entry))throw Error('Build entry missing: '+entry);
   fs.writeFileSync('dist/.nojekyll','');
   const release={id:task+'-'+new Date().toISOString().replaceAll(/[-:.]/g,''),previousCommit,...source,
    files:files('dist').filter(p=>p!=='release.json').map(p=>({path:p,sha256:hash(fs.readFileSync('dist/'+p))}))};
@@ -64,11 +69,11 @@ async function main(){
    const response=await readPublic(base+f.path+q),bytes=response.bytes;if(response.status!==200)throw Error('Public status: '+f.path);
    if(hash(bytes)!==f.sha256){
     const built=fs.readFileSync('dist/'+f.path),canonical=b=>b.toString('utf8').replaceAll('\r\n','\n');
-    if(!/\.(json|md|svg|html|css|js)$/.test(f.path)||hash(built)!==f.sha256||hash(canonical(bytes))!==hash(canonical(built)))throw Error('Public mismatch: '+f.path);
+    if(!/\.(json|md|svg|html|css|m?js)$/.test(f.path)||hash(built)!==f.sha256||hash(canonical(bytes))!==hash(canonical(built)))throw Error('Public mismatch: '+f.path);
     normalizedLineEndings.push(f.path);
    }
   }));
-  for(const [route,entry]of [['','index.html'],['mvp/','mvp/index.html'],['xr/','xr/index.html']]){
+  for(const [route,entry]of [['','index.html'],['mvp/','mvp/index.html'],['xr/','xr/index.html'],['tests/browser/wormhole-host-backend-smoke.html','tests/browser/wormhole-host-backend-smoke.html'],['tests/browser/mobile-codec-probe.html','tests/browser/mobile-codec-probe.html']]){
    const response=await readPublic(base+route+q);if(response.status!==200||hash(response.bytes)!==r.files.find(f=>f.path===entry).sha256)throw Error('Route mismatch: '+route);
   }
   write(output+'/verification.json',{id:r.id,commit:commit.sha,sourceCommit:r.sourceCommit,files:r.files.length,inputs:r.inputs.length,normalizedLineEndings,pass:true});
